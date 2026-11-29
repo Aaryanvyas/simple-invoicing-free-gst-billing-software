@@ -748,6 +748,42 @@ input[type='radio'] {
   }
 }
 
+/* The header "?" is a plain guide link from 768px up and a help menu (guide +
+   WhatsApp) below it. Both are in the markup; CSS picks one. */
+.action-dropdown.header-help-menu {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .button.header-help-link {
+    display: none;
+  }
+
+  .action-dropdown.header-help-menu {
+    display: inline-flex;
+  }
+
+  .button.header-help-menu__button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .header-help-menu .action-dropdown__menu {
+    min-width: 240px;
+  }
+
+  .header-help-menu .action-dropdown__item {
+    min-height: 48px;
+    text-decoration: none;
+  }
+
+  .header-help-menu__whatsapp {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: #25d366;
+  }
+}
+
 .theme-toggle {
   display: inline-flex;
   align-items: center;
@@ -9903,10 +9939,12 @@ a.ledger-chip:focus-visible {
   }
 }
 
+/* On phones the bubble is hidden on every page, not only on forms: a fixed
+   button covers whatever scrolls under it (the setup card's last line, the last
+   control at the end of a page). Help on WhatsApp lives in the header help menu
+   there (HeaderHelpMenu). The bubble is for tablets and desktops (768px and up). */
 @media (max-width: 767px) {
-  /* Moving a floating link above the total bar still covers fields as they
-     scroll past it. Leave mobile forms and dialogs unobstructed instead. */
-  body:has(.page-frame form, .composer-submit, [aria-modal="true"]) .whatsapp-bubble {
+  .whatsapp-bubble {
     display: none;
   }
 }

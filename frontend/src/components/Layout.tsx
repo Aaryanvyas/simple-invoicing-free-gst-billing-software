@@ -12,6 +12,7 @@ import Sidebar from './Sidebar';
 import FeedbackDialog from './FeedbackDialog';
 import FirstInvoiceTourCoach from './FirstInvoiceTourCoach';
 import GitHubStarButton from './GitHubStarButton';
+import HeaderHelpMenu from './HeaderHelpMenu';
 import InvoiceCancelDialog from './InvoiceCancelDialog';
 import PageErrorBoundary from './PageErrorBoundary';
 import ShortcutCheatSheet from './ShortcutCheatSheet';
@@ -99,7 +100,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </button>
           <GitHubStarButton className="page-header__github" />
           <a
-            className="button button--ghost button--small page-header__help"
+            className="button button--ghost button--small page-header__help header-help-link"
             href={GUIDE_URL}
             target="_blank"
             rel="noopener noreferrer"
@@ -109,6 +110,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <CircleHelp size={16} aria-hidden="true" />
             <span className="page-header__help-label">Help</span>
           </a>
+          <HeaderHelpMenu />
           <button
             type="button"
             className="button button--ghost button--small page-header__feedback"
