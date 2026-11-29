@@ -305,9 +305,10 @@ export default function ReceiptModal({
       window.setTimeout(() => revealFieldError('rcpt-amount'), 0);
       return;
     }
-    // Always allocate to this bill, even if the allocations were never filled in.
+    // Never saved unallocated: with no allocation at all, the payment goes to this bill.
+    // (If the owner allocated it to other bills under More details, that choice stays.)
     const allocations = (form.invoice_allocations ?? []).map((a) => ({ ...a, allocated_amount: roundMoney(a.allocated_amount) }));
-    if (!allocations.some((a) => a.invoice_id === invoiceId)) {
+    if (allocations.length === 0) {
       allocations.push({ invoice_id: invoiceId, invoice_number: invoiceNumber ?? null, allocated_amount: roundMoney(Math.min(amount, billDue)) });
     }
     const tdsError = validateTdsAllocations(allocations, outstandingInvoices);
