@@ -88,3 +88,23 @@ export function defaultPaymentAccountId(
   const cash = accounts.find((account) => account.account_type === 'cash');
   return (cash ?? accounts[0])?.id ?? null;
 }
+
+/**
+ * The account a payment's mode points to (#1170): Cash goes to the Cash
+ * account; UPI, bank transfer and cheque go to the company's bank account when
+ * it has exactly one. Null when the mode does not settle it (no such account,
+ * or several banks), so the form keeps whatever account it has.
+ */
+export function accountForPaymentMode(
+  accounts: Pick<CompanyAccount, 'id' | 'account_type'>[],
+  mode: string,
+): number | null {
+  if (mode === 'cash') {
+    return accounts.find((account) => account.account_type === 'cash')?.id ?? null;
+  }
+  if (mode === 'upi' || mode === 'bank' || mode === 'cheque') {
+    const banks = accounts.filter((account) => account.account_type === 'bank');
+    return banks.length === 1 ? banks[0].id : null;
+  }
+  return null;
+}
