@@ -7,8 +7,11 @@ import {
   parseAmount,
   paymentDateLabel,
   paymentReceivedMessage,
+  readLastPaymentBank,
   readLastPaymentMode,
+  rememberPaymentBank,
   rememberPaymentMode,
+  roundMoney,
   stillDueAfter,
   stillDueSentence,
 } from './paymentSheet';
@@ -113,5 +116,51 @@ describe('the last-used mode', () => {
     });
     expect(readLastPaymentMode('7')).toBe('cash');
     expect(() => rememberPaymentMode('7', 'upi')).not.toThrow();
+  });
+});
+
+describe('amounts with more than 2 decimals', () => {
+  test('round half up to paise without float errors', () => {
+    expect(roundMoney(100.456)).toBe(100.46);
+    expect(roundMoney(1.005)).toBe(1.01);
+    expect(roundMoney(100.454)).toBe(100.45);
+    expect(roundMoney(613)).toBe(613);
+  });
+
+  test('what is typed is read as the rounded amount, and the lines use it', () => {
+    expect(parseAmount('100.456')).toBe(100.46);
+    expect(parseAmount('1,113.505')).toBe(1113.51);
+    expect(stillDueAfter(200, parseAmount('100.456'))).toBe(99.54);
+    expect(overpaymentSentence(parseAmount('613.004'), 613, 'Demo Traders')).toBeNull();
+    expect(overpaymentSentence(parseAmount('613.006'), 613, 'Demo Traders')).toContain('₹0.01 more');
+  });
+});
+
+describe('the last-used bank account', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test('is remembered per company and is null when nothing sensible is stored', () => {
+    const store: Record<string, string> = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store[key] ?? null,
+      setItem: (key: string, value: string) => { store[key] = value; },
+    });
+    expect(readLastPaymentBank('7')).toBeNull();
+    rememberPaymentBank('7', 12);
+    expect(readLastPaymentBank('7')).toBe(12);
+    expect(readLastPaymentBank('8')).toBeNull();
+    rememberPaymentBank('7', null);
+    expect(readLastPaymentBank('7')).toBe(12);
+    store['payment_last_bank:7'] = 'garbage';
+    expect(readLastPaymentBank('7')).toBeNull();
+  });
+
+  test('blocked storage is not a crash', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('blocked'); },
+      setItem: () => { throw new Error('blocked'); },
+    });
+    expect(readLastPaymentBank('7')).toBeNull();
+    expect(() => rememberPaymentBank('7', 3)).not.toThrow();
   });
 });

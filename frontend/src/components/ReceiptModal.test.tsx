@@ -1,6 +1,8 @@
 import { describe, expect, test, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import ReceiptModal from './ReceiptModal';
+import PaymentModeAccount from './PaymentModeAccount';
+import type { CompanyAccount } from '../types/api';
 
 vi.mock('../context/FYContext', () => ({ useFY: () => ({ fyList: [], activeFY: null }) }));
 
@@ -69,5 +71,55 @@ describe('ReceiptModal without a bill', () => {
     expect(html).toContain('id="rcpt-account"');
     expect(textOf(html)).toContain('Save Receipt');
     expect(html).not.toContain('scope-preset--tap');
+  });
+});
+
+describe('Save waits for the bill (issue 1170)', () => {
+  test('is disabled while what is due on the bill is not known', () => {
+    const html = render({ amountDue: undefined });
+    expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>Save payment<\/button>/);
+  });
+
+  test('is enabled once the bill is known', () => {
+    expect(render()).not.toMatch(/<button[^>]*type="submit"[^>]*disabled=""/);
+  });
+});
+
+describe('which account a non-cash payment goes to (issue 1170)', () => {
+  const account = (id: number, account_type: 'cash' | 'bank', display_name: string) =>
+    ({ id, account_type, display_name }) as CompanyAccount;
+  const cash = account(1, 'cash', 'Cash');
+  const hdfc = account(2, 'bank', 'HDFC');
+  const sbi = account(3, 'bank', 'SBI');
+  const pick = (mode: string, accounts: CompanyAccount[], loaded = true) =>
+    textAndHtml(renderToString(
+      <PaymentModeAccount mode={mode} accounts={accounts} accountsLoaded={loaded} value={3} onChange={() => {}} />,
+    ));
+  const textAndHtml = (html: string) => ({ html, text: textOf(html) });
+
+  test('UPI with 2 banks shows "Money went to" with only the banks, on the chosen one', () => {
+    const { html, text } = pick('upi', [cash, hdfc, sbi]);
+    expect(html).toContain('class="field"');
+    expect(html).toContain('id="rcpt-account"');
+    expect(html).toContain('class="input"');
+    expect(text).toContain('Money went to');
+    expect(text).toContain('HDFC (bank)');
+    expect(text).toContain('SBI (bank)');
+    expect(text).not.toMatch(/Cash|Unallocated/);
+    expect(html).toMatch(/<option value="3" selected=""/);
+  });
+
+  test('Cash, or a single bank, shows nothing', () => {
+    expect(pick('cash', [cash, hdfc, sbi]).html).toBe('');
+    expect(pick('upi', [cash, hdfc]).html).toBe('');
+  });
+
+  test('with no bank account it says the payment goes to Cash, with no link', () => {
+    const { html, text } = pick('bank', [cash]);
+    expect(text).toBe('No bank account added yet, so this goes to Cash.');
+    expect(html).toContain('class="field-hint"');
+    expect(html).not.toContain('<a ');
+    expect(pick('cash', [cash]).html).toBe('');
+    expect(pick('bank', [], false).html).toBe('');
   });
 });

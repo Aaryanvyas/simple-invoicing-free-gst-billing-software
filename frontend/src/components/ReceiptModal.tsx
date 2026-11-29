@@ -12,6 +12,7 @@ import EmptyState from './EmptyState';
 import ModalCloseButton from './ModalCloseButton';
 import { useFY } from '../context/FYContext';
 import FYDateWarning from './FYDateWarning';
+import PaymentModeAccount from './PaymentModeAccount';
 import { useEscapeClose } from '../hooks/useEscapeClose';
 import { toLocalDateTimeInput } from '../utils/dateRanges';
 import { accountForPaymentMode, defaultPaymentAccountId } from '../utils/cashBank';
@@ -25,8 +26,11 @@ import {
   parseAmount,
   paymentDateLabel,
   paymentReceivedMessage,
+  readLastPaymentBank,
   readLastPaymentMode,
+  rememberPaymentBank,
   rememberPaymentMode,
+  roundMoney,
   stillDueAfter,
   stillDueSentence,
   type PaymentMode,
@@ -119,6 +123,7 @@ export default function ReceiptModal({
   useEscapeClose(closeUnlessSaving);
 
   const [companyId] = useState(activeCompanyId);
+  const [lastBankId] = useState(() => (isSheet ? readLastPaymentBank(companyId) : null));
   const [form, setForm] = useState<PaymentCreate>(() => {
     const prefilled = isSheet && amountDue !== undefined && amountDue > 0 ? amountDue : 0;
     return {
@@ -143,6 +148,9 @@ export default function ReceiptModal({
   const [showDate, setShowDate] = useState(false);
   const [showOtherBills, setShowOtherBills] = useState(false);
   const [companyAccounts, setCompanyAccounts] = useState<CompanyAccount[]>([]);
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
+  const [outstandingLoaded, setOutstandingLoaded] = useState(false);
+  const [slowLoad, setSlowLoad] = useState(false);
   const [outstandingInvoices, setOutstandingInvoices] = useState<OutstandingInvoice[]>([]);
   const [loadingOutstanding, setLoadingOutstanding] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -163,15 +171,16 @@ export default function ReceiptModal({
       .then((res) => {
         if (cancelled) return;
         setCompanyAccounts(res.data);
+        setAccountsLoaded(true);
         // Start on the account the chosen mode points to, else the company's
         // Cash account, rather than Unallocated.
         setForm((f) => (f.account_id == null
-          ? { ...f, account_id: (isSheet ? accountForPaymentMode(res.data, f.mode ?? '') : null) ?? defaultPaymentAccountId(res.data) }
+          ? { ...f, account_id: (isSheet ? accountForPaymentMode(res.data, f.mode ?? '', lastBankId) : null) ?? defaultPaymentAccountId(res.data) }
           : f));
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [isSheet]);
+  }, [isSheet, lastBankId]);
 
   // Load outstanding invoices when amount or voucher type changes
   useEffect(() => {
@@ -186,6 +195,7 @@ export default function ReceiptModal({
         });
         if (!cancelled) {
           setOutstandingInvoices(invoices);
+          setOutstandingLoaded(true);
         }
       } catch (err) {
         if (!cancelled) {
@@ -208,7 +218,7 @@ export default function ReceiptModal({
     if (!target) return;
     preselected.current = true;
     if (!amountTouched.current) {
-      setAmountText(target.remaining_amount > 0 ? String(target.remaining_amount) : '');
+      setAmountText(target.remaining_amount > 0 ? target.remaining_amount.toFixed(2) : '');
     }
     setForm((f) => {
       const amount = amountTouched.current ? f.amount : target.remaining_amount;
@@ -232,14 +242,25 @@ export default function ReceiptModal({
   const billDue = bill?.remaining_amount ?? amountDue;
   const billLabel = bill?.invoice_number || invoiceNumber || (invoiceId !== undefined ? `#${invoiceId}` : '');
 
+  // Save waits for the bill's due; after about 300 ms it says so.
+  const billKnown = billDue !== undefined;
+  useEffect(() => {
+    if (!isSheet || billKnown) return;
+    const timer = window.setTimeout(() => setSlowLoad(true), 300);
+    return () => window.clearTimeout(timer);
+  }, [isSheet, billKnown]);
+
   function changeAmount(nextAmount: number) {
     setForm((f) => {
       const only = f.invoice_allocations ?? [];
-      if (followAmount.current && billDue !== undefined && only.length === 1 && only[0].invoice_id === invoiceId) {
+      if (followAmount.current && billDue !== undefined && invoiceId !== undefined
+        && (only.length === 0 || (only.length === 1 && only[0].invoice_id === invoiceId))) {
         return {
           ...f,
           amount: nextAmount,
-          invoice_allocations: [{ ...only[0], allocated_amount: Math.min(nextAmount, billDue) }],
+          invoice_allocations: nextAmount > 0
+            ? [{ ...(only[0] ?? { invoice_id: invoiceId, invoice_number: invoiceNumber ?? null }), allocated_amount: roundMoney(Math.min(nextAmount, billDue)) }]
+            : [],
         };
       }
       return { ...f, amount: nextAmount };
@@ -248,7 +269,10 @@ export default function ReceiptModal({
 
   function chooseMode(mode: PaymentMode) {
     setForm((f) => {
-      const account = accountTouched.current ? null : accountForPaymentMode(companyAccounts, mode);
+      // The owner's own pick of account stays, unless it is not a bank and the mode now needs one.
+      const currentIsBank = companyAccounts.some((a) => a.id === f.account_id && a.account_type === 'bank');
+      const keep = accountTouched.current && (mode === 'cash' || currentIsBank);
+      const account = keep ? null : accountForPaymentMode(companyAccounts, mode, lastBankId);
       return { ...f, mode, account_id: account ?? f.account_id };
     });
   }
@@ -272,13 +296,21 @@ export default function ReceiptModal({
     e.preventDefault();
     if (submittingRef.current || invoiceId === undefined) return;
     setFormError('');
-    const amountProblem = amountError(form.amount);
+    // Never saved without the bill: wait for what is due on it.
+    if (billDue === undefined) return;
+    const amount = roundMoney(form.amount);
+    const amountProblem = amountError(amount);
     if (amountProblem) {
       setAmountErrorText(amountProblem);
       window.setTimeout(() => revealFieldError('rcpt-amount'), 0);
       return;
     }
-    const tdsError = validateTdsAllocations(form.invoice_allocations, outstandingInvoices);
+    // Always allocate to this bill, even if the allocations were never filled in.
+    const allocations = (form.invoice_allocations ?? []).map((a) => ({ ...a, allocated_amount: roundMoney(a.allocated_amount) }));
+    if (!allocations.some((a) => a.invoice_id === invoiceId)) {
+      allocations.push({ invoice_id: invoiceId, invoice_number: invoiceNumber ?? null, allocated_amount: roundMoney(Math.min(amount, billDue)) });
+    }
+    const tdsError = validateTdsAllocations(allocations, outstandingInvoices);
     if (tdsError) {
       setFormError(tdsError);
       return;
@@ -287,7 +319,7 @@ export default function ReceiptModal({
     setSubmitting(true);
     let saved: Payment;
     try {
-      saved = (await api.post<Payment>('/payments/', form)).data;
+      saved = (await api.post<Payment>('/payments/', { ...form, amount, invoice_allocations: allocations })).data;
     } catch (err) {
       const detail = axios.isAxiosError(err) && err.response ? getApiErrorMessage(err, '') : '';
       setFormError(detail ? `Could not save the payment. ${detail}` : SAVE_FAILED);
@@ -296,6 +328,9 @@ export default function ReceiptModal({
       return;
     }
     rememberPaymentMode(companyId, form.mode ?? '');
+    if (form.mode && form.mode !== 'cash' && companyAccounts.some((a) => a.id === form.account_id && a.account_type === 'bank')) {
+      rememberPaymentBank(companyId, form.account_id ?? null);
+    }
     // What is left: from the bill as it stands now, else worked out from the saved payment.
     let stillDue: number;
     let label = billLabel;
@@ -489,6 +524,9 @@ export default function ReceiptModal({
       ? null
       : stillDueAfter(billDue, billAllocation?.allocated_amount ?? 0, billAllocation?.tds_amount ?? 0);
     const overpaid = billDue === undefined ? null : overpaymentSentence(form.amount, billDue, ledgerName, currencyCode);
+    const billUnknown = billDue === undefined;
+    const bankPickShown = form.mode !== 'cash' && !!form.mode
+      && companyAccounts.filter((a) => a.account_type === 'bank').length >= 2;
     const dateFieldShown = showDetails || showDate;
     const amountDescribedBy = [amountErrorText ? 'rcpt-amount-error' : '', billDue !== undefined ? 'rcpt-amount-hint' : '']
       .filter(Boolean).join(' ') || undefined;
@@ -526,6 +564,10 @@ export default function ReceiptModal({
                     if (amountError(nextAmount) === null) setAmountErrorText('');
                     changeAmount(nextAmount);
                   }}
+                  onBlur={() => {
+                    // Show the number that will be saved: 100.456 reads 100.46.
+                    if (form.amount > 0) setAmountText(String(form.amount));
+                  }}
                 />
                 {amountErrorText ? (
                   <span className="field-error field-error--block" id="rcpt-amount-error" role="alert">{amountErrorText}</span>
@@ -556,6 +598,17 @@ export default function ReceiptModal({
                 </div>
               </div>
 
+              <PaymentModeAccount
+                mode={form.mode ?? ''}
+                accounts={companyAccounts}
+                accountsLoaded={accountsLoaded}
+                value={form.account_id ?? null}
+                onChange={(accountId) => {
+                  accountTouched.current = true;
+                  setForm((f) => ({ ...f, account_id: accountId }));
+                }}
+              />
+
               <div>
                 <p className="field-hint" style={{ margin: 0 }}>
                   {paymentDateLabel(form.date ?? '')} ·{' '}
@@ -564,7 +617,7 @@ export default function ReceiptModal({
                 {dateFieldShown ? null : <FYDateWarning date={form.date} outcome="The payment will still be recorded." />}
               </div>
 
-              {showDetails ? (
+              {showDetails && !bankPickShown ? (
                 <div className="field">
                   <label htmlFor="rcpt-account">Money went to</label>
                   <select
@@ -639,15 +692,18 @@ export default function ReceiptModal({
               </p>
 
               {formError ? <p className="form-error" role="alert">{formError}</p> : null}
+              {billUnknown && outstandingLoaded ? (
+                <p className="form-error" role="alert">Could not find this bill. Close this and try again.</p>
+              ) : null}
 
               <button
                 type="submit"
                 className={`button button--primary${submitting ? ' is-busy' : ''}`}
                 style={{ minHeight: '48px' }}
-                disabled={submitting}
+                disabled={submitting || billUnknown}
                 aria-busy={submitting || undefined}
               >
-                {submitting ? 'Saving…' : 'Save payment'}
+                {submitting ? 'Saving…' : billUnknown && slowLoad ? 'Loading bill…' : 'Save payment'}
               </button>
 
               {showDetails ? null : (
@@ -688,21 +744,7 @@ export default function ReceiptModal({
                 min="0.01"
                 step="0.01"
                 value={form.amount || ''}
-                onChange={(e) => {
-                  const nextAmount = parseFloat(e.target.value) || 0;
-                  setForm((f) => {
-                    const only = f.invoice_allocations ?? [];
-                    const target = outstandingInvoices.find((invoice) => invoice.id === invoiceId);
-                    if (followAmount.current && target && only.length === 1 && only[0].invoice_id === target.id) {
-                      return {
-                        ...f,
-                        amount: nextAmount,
-                        invoice_allocations: upsertAllocation(only, target, Math.min(nextAmount, target.remaining_amount)),
-                      };
-                    }
-                    return { ...f, amount: nextAmount };
-                  });
-                }}
+                onChange={(e) => setForm((f) => ({ ...f, amount: parseFloat(e.target.value) || 0 }))}
                 required
               />
             </div>

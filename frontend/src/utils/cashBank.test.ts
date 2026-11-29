@@ -158,9 +158,17 @@ describe('accountForPaymentMode (#1170)', () => {
     expect(accountForPaymentMode([cash, hdfc], 'cheque')).toBe(2);
   });
 
-  test('with no bank account or several, the account is left as it is', () => {
+  test('with several banks it is the remembered one, else the first bank', () => {
+    expect(accountForPaymentMode([cash, hdfc, sbi], 'upi', 3)).toBe(3);
+    expect(accountForPaymentMode([cash, hdfc, sbi], 'cheque', 2)).toBe(2);
+    expect(accountForPaymentMode([cash, hdfc, sbi], 'upi', 99)).toBe(2);
+    expect(accountForPaymentMode([cash, hdfc, sbi], 'upi')).toBe(2);
+    expect(accountForPaymentMode([cash, hdfc, sbi], 'cash', 3)).toBe(1);
+  });
+
+  test('with no bank account, or an unknown mode, the account is left as it is', () => {
     expect(accountForPaymentMode([cash], 'upi')).toBeNull();
-    expect(accountForPaymentMode([cash, hdfc, sbi], 'upi')).toBeNull();
+    expect(accountForPaymentMode([cash], 'upi', 3)).toBeNull();
     expect(accountForPaymentMode([hdfc], 'cash')).toBeNull();
     expect(accountForPaymentMode([cash, hdfc], '')).toBeNull();
   });

@@ -42,6 +42,34 @@ export function rememberPaymentMode(companyId: string | null, mode: string): voi
   }
 }
 
+function lastBankKey(companyId: string | null): string {
+  return `payment_last_bank:${companyId ?? 'none'}`;
+}
+
+/** The bank account used for this company's last UPI, bank transfer or cheque payment, if remembered. */
+export function readLastPaymentBank(companyId: string | null): number | null {
+  try {
+    const id = Number(localStorage.getItem(lastBankKey(companyId)));
+    return Number.isInteger(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberPaymentBank(companyId: string | null, accountId: number | null): void {
+  if (accountId === null) return;
+  try {
+    localStorage.setItem(lastBankKey(companyId), String(accountId));
+  } catch {
+    /* storage blocked: the sheet just starts on the first bank next time */
+  }
+}
+
+/** Rounds to 2 decimals, half up, without float surprises (100.456 is 100.46, 1.005 is 1.01). */
+export function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
 /** What stays due on the bill once this payment (and any TDS on it) is applied. */
 export function stillDueAfter(billDue: number, allocated: number, tds = 0): number {
   const left = billDue - (Number(allocated) || 0) - (Number(tds) || 0);
@@ -111,8 +139,8 @@ export function amountError(amount: number): string | null {
   return amount > 0 ? null : 'Enter the amount received.';
 }
 
-/** Parses what was typed in the amount box ("1,113.50" too); 0 when it is not a number. */
+/** Parses what was typed in the amount box ("1,113.50" too), rounded to 2 decimals; 0 when it is not a number. */
 export function parseAmount(text: string): number {
   const value = parseFloat(text.replace(/,/g, '').trim());
-  return Number.isFinite(value) ? value : 0;
+  return Number.isFinite(value) ? roundMoney(value) : 0;
 }
