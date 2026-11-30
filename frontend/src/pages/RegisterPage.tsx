@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { registerAccount, resendVerification } from '../api/auth';
+import { resendVerification } from '../api/auth';
+import { registerAndIdentify } from '../lib/signupIdentity';
 import { useAuthConfig } from '../hooks/useAuthConfig';
 import { authErrorMessage } from '../utils/authFlow';
 import { loginPathWithNext, sanitizeNextPath } from '../utils/nextPath';
@@ -50,7 +51,7 @@ export default function RegisterPage() {
     try {
       setSubmitting(true);
       setError('');
-      await registerAccount({ email: email.trim(), full_name: fullName.trim() });
+      await registerAndIdentify({ email: email.trim(), full_name: fullName.trim() });
       // The API answers the same whether or not the address was already
       // registered, so this screen must not claim an account was created.
       setSubmittedEmail(email.trim());

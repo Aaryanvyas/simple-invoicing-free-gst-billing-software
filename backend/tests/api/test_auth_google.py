@@ -255,6 +255,26 @@ def test_new_google_user_is_attributed_to_the_utm_tags_on_the_login_url(client, 
     assert "gclid" not in props and "junk" not in props
 
 
+def test_new_google_user_carries_the_anonymous_id_from_the_login_url(client, db_session, shared, google, events):
+    _sign_in(client, anon_id="0192f3a4-aaaa-7bbb-8ccc-0123456789ab")
+
+    (_, _, props), = _find(events, "user_signed_up")
+    assert props["$anon_distinct_id"] == "0192f3a4-aaaa-7bbb-8ccc-0123456789ab"
+
+
+def test_a_malformed_or_returning_anonymous_id_is_not_sent(client, db_session, shared, google, events):
+    _sign_in(client, anon_id="not valid <script>")
+    (_, _, props), = _find(events, "user_signed_up")
+    assert "$anon_distinct_id" not in props
+
+    events.captured.clear()
+    _user(db_session, email="second@gmail.com")
+    google.userinfo = {**google.userinfo, "sub": "google-sub-2", "email": "second@gmail.com"}
+    _sign_in(client, anon_id="0192f3a4-aaaa-7bbb-8ccc-0123456789ab")
+    (_, _, props), = _find(events, "user_logged_in")
+    assert "$anon_distinct_id" not in props
+
+
 def test_google_signup_without_utm_has_no_attribution(client, db_session, shared, google, events):
     _sign_in(client)
 
