@@ -58,7 +58,7 @@ from src.core.security import (
     verify_password_constant_time,
 )
 from src.api.deps import get_current_user, get_session_user
-from src.core.analytics import distinct_id_for, track
+from src.core.analytics import alias_anonymous, distinct_id_for, track
 from src.services import auth_providers, platform_mail
 
 logger = logging.getLogger(__name__)
@@ -868,10 +868,10 @@ def _complete_oauth(
     if created:
         # Attribution is for the sign-up only; a returning login is not a new touch.
         properties.update(utm_event_properties(clean_utm(utm)))
-        if anon_id:
-            # Merges the browser's pre-sign-up visit into this person.
-            properties["$anon_distinct_id"] = anon_id
     track("user_signed_up" if created else "user_logged_in", distinct_id_for(user), properties)
+    if created:
+        # Merges the browser's pre-sign-up visit into this new person.
+        alias_anonymous(anon_id, distinct_id_for(user))
     return _mint_login_code(db, user), None
 
 

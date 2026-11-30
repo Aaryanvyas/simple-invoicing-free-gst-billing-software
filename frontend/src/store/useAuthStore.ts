@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import api from '../api/client';
 import { identifyUser, resetAnalyticsUser } from '../lib/analytics';
-import { mergeRememberedAnonymousId } from '../lib/signupIdentity';
 import { postToNative } from '../lib/nativeBridge';
 import { markSignedInBefore } from '../utils/nextPath';
 import { queryClient } from '../lib/queryClient';
@@ -126,7 +125,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // the backend, on login and on every company switch.
     if (identifiedEmail) {
       identifyUser(identifiedEmail, { email: identifiedEmail });
-      mergeRememberedAnonymousId(identifiedEmail);
     }
 
     await get().hydrateUserRole();

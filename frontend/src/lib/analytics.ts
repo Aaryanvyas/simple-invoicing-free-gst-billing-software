@@ -125,15 +125,6 @@ export function getAnonymousId(): string | null {
   return posthog.get_property('$user_state') === 'anonymous' ? posthog.get_distinct_id() || null : null;
 }
 
-/** Links an earlier anonymous id to a known person (PostHog `alias`). */
-export function aliasAnonymousId(anonymousId: string, distinctId: string) {
-  if (!ready) {
-    return;
-  }
-
-  posthog.alias(anonymousId, distinctId);
-}
-
 /**
  * Binds the recording to a known operator. Called by the shared setSession path
  * after login, email verification or an OAuth exchange, where the email is

@@ -1,6 +1,5 @@
 import { Fragment } from 'react';
 import type { AuthProvider } from '../types/api';
-import { rememberAnonymousId } from '../lib/signupIdentity';
 import { oauthLoginUrl } from '../utils/authFlow';
 import { isInAppBrowser } from '../utils/inAppBrowser';
 import InAppBrowserNotice from './InAppBrowserNotice';
@@ -45,7 +44,6 @@ export default function OAuthButtons({ providers, next, label = 'Continue with',
           className={`button button--ghost oauth-button oauth-button--${provider.id}`}
           href={oauthLoginUrl(provider.id, next)}
           data-testid={`oauth-${provider.id}`}
-          onClick={rememberAnonymousId}
           style={{ textAlign: 'center', textDecoration: 'none' }}
         >
           {PROVIDER_LOGOS[provider.id] ? (
