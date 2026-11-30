@@ -49,7 +49,15 @@ from src.schemas.quotation import (
     QuotationUpdate,
 )
 from src.services.company_access import company_scope
-from src.services.document_totals import apply_discount_and_round_off, require_money_fits, snapshot_company_fields
+from src.services.document_totals import (
+    apply_discount_and_round_off,
+    copied_discount_note,
+    copied_discount_value,
+    require_money_fits,
+    resolve_discount_mode,
+    share_bill_discount,
+    snapshot_company_fields,
+)
 from src.services.financial_year import get_active_fy, get_fy_for_date, require_same_financial_year
 from src.services.gst_tax_service import (
     assign_invoice_tax_totals,
@@ -292,6 +300,16 @@ def _apply_payload(
     assign_item_tax_split(
         items, interstate_supply=interstate, tax_inclusive=payload.tax_inclusive
     )
+    # Before GST on a new quotation, the stored way on an edit (#1154), as invoices do.
+    quotation.discount_mode = resolve_discount_mode(quotation.discount_mode, payload.discount_mode, creating=False)
+    if quotation.discount_mode == "before_tax":
+        share_bill_discount(
+            items,
+            payload.discount_type,
+            payload.discount_value,
+            interstate_supply=interstate,
+            currency_code=quotation.company_currency_code,
+        )
     taxable_total = _money(sum(
         (Decimal(str(item.taxable_amount or 0)) for item in items),
         Decimal("0"),
@@ -348,6 +366,7 @@ def create_quotation(
 
     quotation = Quotation(
         company_id=company.id,
+        discount_mode=resolve_discount_mode(None, payload.discount_mode, creating=True),
         document_type=payload.document_type,
         status=STATUS_OPEN,
         quotation_date=quotation_date,
@@ -453,7 +472,8 @@ def duplicate_quotation(db: Session, original: Quotation, *, created_by: int, co
         "tax_inclusive": original.tax_inclusive,
         "apply_round_off": original.apply_round_off,
         "discount_type": original.discount_type,
-        "discount_value": float(original.discount_value) if original.discount_value is not None else None,
+        # Before GST now (#1154): an old flat discount above the subtotal comes down to it.
+        "discount_value": copied_discount_value(original),
         "shipping_address_same_as_billing": shipping_id is None and new_address is None,
         "shipping_address_id": shipping_id,
         "new_shipping_address": new_address,
@@ -748,7 +768,8 @@ def build_conversion_draft(db: Session, quotation: Quotation, *, company: Compan
         tax_inclusive=quotation.tax_inclusive,
         apply_round_off=quotation.apply_round_off,
         discount_type=quotation.discount_type,
-        discount_value=float(quotation.discount_value) if quotation.discount_value is not None else None,
+        # The invoice takes it before GST (#1154), so no more than the subtotal.
+        discount_value=copied_discount_value(quotation),
         shipping_address_same_as_billing=shipping_id is None,
         shipping_address_id=shipping_id,
         **copied_tcs_fields(db, quotation, today, company),
@@ -764,12 +785,22 @@ def build_conversion_draft(db: Session, quotation: Quotation, *, company: Compan
             for item in quotation.items
         ],
     )
+    warnings = _draft_warnings(db, quotation, products, company, today)
+    quoted_discount = float(quotation.discount_value) if quotation.discount_value is not None else None
+    if quoted_discount is not None and invoice.discount_value is not None and invoice.discount_value < quoted_discount:
+        warnings.append(ConversionWarning(
+            code="discount_capped",
+            message=copied_discount_note(quoted_discount, invoice.discount_value, company.currency_code),
+        ))
     return QuotationConversionDraft(
         quotation_id=quotation.id,
         quotation_number=quotation.quotation_number,
         document_type=quotation.document_type,
         invoice=invoice,
-        warnings=_draft_warnings(db, quotation, products, company, today),
+        warnings=warnings,
+        quotation_discount_mode=quotation.discount_mode or "after_tax",
+        quotation_total_amount=float(quotation.total_amount or 0),
+        quotation_discount_value=quoted_discount,
     )
 
 

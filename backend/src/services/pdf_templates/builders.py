@@ -1,13 +1,20 @@
 """Helper functions for PDF template building."""
 
 from html import escape
-from src.core.currency import resolve_currency_code
 from decimal import Decimal, ROUND_HALF_UP
+
+# The templates' names for the shared formatters, which live in src.core.currency.
+from src.core.currency import format_currency as _fmt_currency, format_inr as _fmt_inr  # noqa: F401
 
 from src.models.company_account import CompanyAccount
 from src.models.invoice import Invoice, InvoiceItem
 from src.services.gst_tax_service import to_india_date
-from src.services.invoice_discounts import invoice_discount_amount, item_discount_amount
+from src.services.invoice_discounts import (
+    bill_discount_total,
+    invoice_discount_amount,
+    item_discount_amount,
+    takes_discount_before_tax,
+)
 from src.services.pdf_paper import page_css
 
 
@@ -45,67 +52,17 @@ def invoice_cancellation_html(invoice: Invoice) -> str:
     )
 
 
-def _fmt_inr(value: float, currency: str = "INR") -> str:
-    """Format a money value using Indian (lakh/crore) digit grouping for INR.
-
-    e.g. 1234567.5 -> "₹12,34,567.50". The minus sign, when present, goes in
-    front of the ₹ symbol rather than between it and the digits. Non-INR
-    currency codes fall back to a plain "<amount> <code>" string (Western
-    grouping) so this stays a drop-in formatter for callers that pass through
-    whatever currency the company is configured with.
-    """
-    try:
-        if currency == "INR":
-            # Round to 2 decimal places first so float precision cannot drop a rupee.
-            # (e.g. 6490.999999999999 must become ₹6,491.00, not ₹6,490.00)
-            d = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            neg = d < 0
-            d = abs(d)
-            integer_part = int(d)
-            decimal_part = f"{d - Decimal(integer_part):.2f}"[1:]  # ".xx"
-            s = str(integer_part)
-            if len(s) > 3:
-                last3 = s[-3:]
-                rest = s[:-3]
-                groups = []
-                while rest:
-                    groups.append(rest[-2:])
-                    rest = rest[:-2]
-                groups.reverse()
-                s = ",".join(groups) + "," + last3
-            result = f"₹{s}{decimal_part}"
-            return f"-{result}" if neg else result
-        return f"{value:,.2f} {currency}"
-    except Exception:
-        return f"{value:,.2f}"
-
-
-def _fmt_currency(value: float, currency_code: str | None = None) -> str:
-    """Format a currency value with the appropriate symbol.
-
-    INR uses Indian (lakh/crore) digit grouping via ``_fmt_inr``; other
-    currencies keep Western (thousands) grouping. Either way, a negative
-    amount's minus sign is printed in front of the symbol (``-$500.00``),
-    not between the symbol and the digits (``$-500.00``).
-    """
-    code = resolve_currency_code(currency_code)
-    try:
-        if code == "INR":
-            return _fmt_inr(value, "INR")
-        symbol = "€" if code == "EUR" else "£" if code == "GBP" else "$"
-        neg = value < 0
-        formatted = f"{symbol}{abs(value):,.2f}"
-        return f"-{formatted}" if neg else formatted
-    except Exception:
-        return f"{value:,.2f}"
-
-
 def _fmt_rate(value: float) -> str:
     """Format a percentage rate without trailing zeros."""
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
 def _build_item_discount_html(item: InvoiceItem, currency: str | None, *, tax_inclusive: bool) -> str:
+    """Muted sub-lines under a product: its own discount, then its share of a before-GST bill discount."""
+    return _build_line_discount_html(item, currency, tax_inclusive=tax_inclusive) + _build_bill_discount_share_html(item, currency)
+
+
+def _build_line_discount_html(item: InvoiceItem, currency: str | None, *, tax_inclusive: bool) -> str:
     """Muted sub-line under a product naming its discount and the amount it took off."""
     raw_value = float(item.discount_value or 0)
     if not item.discount_type or raw_value <= 0:
@@ -116,6 +73,18 @@ def _build_item_discount_html(item: InvoiceItem, currency: str | None, *, tax_in
     else:
         label = f"Disc: {_fmt_currency(amount, currency)} off"
     return f"<br><span class=\"muted-text\">{label}</span>"
+
+
+def _build_bill_discount_share_html(item: InvoiceItem, currency: str | None) -> str:
+    """The line's share of a before-GST bill discount (#1154), and its taxable value after it.
+
+    Empty on every line of an after-GST document, which stores no share.
+    """
+    share = float(getattr(item, "bill_discount_amount", 0) or 0)
+    if share <= 0:
+        return ""
+    taxable = _fmt_currency(float(item.taxable_amount or 0), currency)
+    return f"<br><span class=\"muted-text\">Bill discount: -{_fmt_currency(share, currency)} (taxable {taxable})</span>"
 
 
 def tcs_label(rate, section_ref: str | None) -> str:
@@ -137,10 +106,44 @@ def _build_tcs_html(doc, currency: str | None) -> str:
     return f"<p>{label}: {_fmt_currency(amount, currency)}</p>"
 
 
+def bill_discount_label(document) -> str:
+    """``Discount``, or ``Discount (10%)`` for a percentage."""
+    if document.discount_type == "percentage":
+        return f"Discount ({_fmt_rate(float(document.discount_value or 0))}%)"
+    return "Discount"
+
+
+def shows_discount_before_tax(document) -> bool:
+    """A before-GST document whose bill discount took something off (#1154)."""
+    return takes_discount_before_tax(document) and bill_discount_total(document) > 0
+
+
+def _build_taxable_html(document, currency: str | None) -> str:
+    """The totals box's first lines.
+
+    ``Taxable:`` as always; for a before-GST document with a bill discount (#1154),
+    ``Subtotal``, ``Discount`` and a bold ``Taxable value`` instead, so the discount
+    is read before the GST it reduced.
+    """
+    taxable = float(document.taxable_amount or 0)
+    if not shows_discount_before_tax(document):
+        return f"<p>Taxable: {_fmt_currency(taxable, currency)}</p>"
+    discount = bill_discount_total(document)
+    subtotal = float(_money(Decimal(str(document.taxable_amount or 0)) + discount))
+    return (
+        f"<p>Subtotal: {_fmt_currency(subtotal, currency)}</p>\n"
+        f"      <p>{bill_discount_label(document)}: -{_fmt_currency(float(discount), currency)}</p>\n"
+        f"      <p><b>Taxable value: {_fmt_currency(taxable, currency)}</b></p>"
+    )
+
+
 def _build_invoice_discount_html(invoice: Invoice, currency: str | None) -> str:
-    """Totals-box line naming the invoice-level discount and the amount it took off."""
+    """Totals-box line naming the invoice-level discount and the amount it took off.
+
+    Only for an after-GST document: a before-GST one names it above the taxable value.
+    """
     raw_value = float(invoice.discount_value or 0)
-    if not invoice.discount_type or raw_value <= 0:
+    if not invoice.discount_type or raw_value <= 0 or takes_discount_before_tax(invoice):
         return ""
     amount = _fmt_currency(float(invoice_discount_amount(invoice)), currency)
     if invoice.discount_type == "percentage":

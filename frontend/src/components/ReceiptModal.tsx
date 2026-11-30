@@ -14,6 +14,7 @@ import { useFY } from '../context/FYContext';
 import FYDateWarning from './FYDateWarning';
 import PaymentModeAccount from './PaymentModeAccount';
 import { useEscapeClose } from '../hooks/useEscapeClose';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { toLocalDateTimeInput } from '../utils/dateRanges';
 import { accountForPaymentMode, defaultPaymentAccountId } from '../utils/cashBank';
 import { activeCompanyId } from '../utils/getStarted';
@@ -120,7 +121,11 @@ export default function ReceiptModal({
     if (!submittingRef.current) onClose();
   }, [onClose]);
 
+  const panelRef = useRef<HTMLDivElement>(null);
+  const amountInputRef = useRef<HTMLInputElement>(null);
+
   useEscapeClose(closeUnlessSaving);
+  useDialogFocus(panelRef, { initialFocus: amountInputRef });
 
   const [companyId] = useState(activeCompanyId);
   const [lastBankId] = useState(() => (isSheet ? readLastPaymentBank(companyId) : null));
@@ -534,7 +539,13 @@ export default function ReceiptModal({
 
     return (
       <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="rcpt-title" onClick={closeUnlessSaving}>
-        <div className="modal-panel modal-panel--payment-sheet" onClick={(e) => e.stopPropagation()}>
+        <div
+          ref={panelRef}
+          tabIndex={-1}
+          className="modal-panel modal-panel--payment-sheet"
+          onClick={(e) => e.stopPropagation()}
+          style={{ outline: 'none' }}
+        >
           <div className="panel stack">
             <div className="panel__header">
               <div>
@@ -550,6 +561,7 @@ export default function ReceiptModal({
               <div className="field">
                 <label htmlFor="rcpt-amount">Amount received</label>
                 <input
+                  ref={amountInputRef}
                   id="rcpt-amount"
                   className="input"
                   type="text"
@@ -726,7 +738,13 @@ export default function ReceiptModal({
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className="modal-panel"
+        onClick={(e) => e.stopPropagation()}
+        style={{ outline: 'none' }}
+      >
         <div className="panel stack">
           <div className="panel__header">
             <div>
@@ -739,6 +757,7 @@ export default function ReceiptModal({
             <div className="field">
               <label htmlFor="rcpt-amount">Amount *</label>
               <input
+                ref={amountInputRef}
                 id="rcpt-amount"
                 className="input"
                 type="number"

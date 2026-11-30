@@ -748,6 +748,42 @@ input[type='radio'] {
   }
 }
 
+/* The header "?" is a plain guide link from 768px up and a help menu (guide +
+   WhatsApp) below it. Both are in the markup; CSS picks one. */
+.action-dropdown.header-help-menu {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .button.header-help-link {
+    display: none;
+  }
+
+  .action-dropdown.header-help-menu {
+    display: inline-flex;
+  }
+
+  .button.header-help-menu__button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .header-help-menu .action-dropdown__menu {
+    min-width: 240px;
+  }
+
+  .header-help-menu .action-dropdown__item {
+    min-height: 48px;
+    text-decoration: none;
+  }
+
+  .header-help-menu__whatsapp {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: #25d366;
+  }
+}
+
 .theme-toggle {
   display: inline-flex;
   align-items: center;
@@ -2819,6 +2855,108 @@ a.invoice-row {
 .line-item__discount-modes input {
   cursor: pointer;
   flex-shrink: 0;
+}
+
+/* The bill's totals under the line items, with the bill discount in it (#1154).
+   The same well as a .line-item; right-aligned at 460px, full width on a phone. */
+.composer-totals {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 460px);
+  margin-left: auto;
+  padding: 16px;
+  border-radius: 20px;
+  background: rgb(var(--rgb-overlay) / 0.03);
+  border: 1px solid rgb(var(--rgb-info) / 0.08);
+}
+
+.composer-totals__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.composer-totals__row > label {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.composer-totals__row--add {
+  align-items: center;
+}
+
+.composer-totals__row--muted {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+
+.composer-totals__row--total {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.composer-totals__value {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.composer-totals__row--total .composer-totals__value {
+  font-size: 1.25rem;
+}
+
+.composer-totals__discount {
+  display: grid;
+  gap: 6px;
+}
+
+.composer-totals__discount-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.composer-totals__discount-controls .input {
+  width: 132px;
+}
+
+.composer-totals .line-item__discount-modes {
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.composer-totals .field-error--block {
+  margin: 0;
+}
+
+.composer-totals__note {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgb(var(--rgb-accent) / 0.08);
+}
+
+.composer-totals__note p {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.composer-totals__note .link-button {
+  justify-self: start;
+}
+
+.composer-totals__hint {
+  margin: 0;
+  font-size: 0.8rem;
 }
 
 .invoice-row__type-indicator {
@@ -6128,21 +6266,26 @@ a.invoice-row {
 .in-app-notice {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: stretch;
+  gap: 10px;
+  background: transparent;
 }
 
-/* The ghost border (--line) is about 1.3:1 on the note's teal tint, and the
-   input border is lower still. This denser --line-strong hue keeps the helper
-   button's edge at least 3:1 against the note in light and dark (Naina, #1121). */
+/* The ghost border (--line) is too faint on its own, and the input border is
+   lower still. This denser --rgb-info hue keeps the helper button's edge at
+   least 3:1 in light and dark (Naina, #1121). */
 .in-app-notice__copy {
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
+  text-align: center;
   border-color: rgb(var(--rgb-info) / 0.8);
 }
 
 .in-app-notice__title {
   font-size: 0.9rem;
   line-height: 1.5;
-  margin-bottom: -4px;
 }
 
 .marketplace-note--warning {
@@ -9804,10 +9947,12 @@ a.ledger-chip:focus-visible {
   }
 }
 
+/* On phones the bubble is hidden on every page, not only on forms: a fixed
+   button covers whatever scrolls under it (the setup card's last line, the last
+   control at the end of a page). Help on WhatsApp lives in the header help menu
+   there (HeaderHelpMenu). The bubble is for tablets and desktops (768px and up). */
 @media (max-width: 767px) {
-  /* Moving a floating link above the total bar still covers fields as they
-     scroll past it. Leave mobile forms and dialogs unobstructed instead. */
-  body:has(.page-frame form, .composer-submit, [aria-modal="true"]) .whatsapp-bubble {
+  .whatsapp-bubble {
     display: none;
   }
 }
@@ -10006,6 +10151,96 @@ a.ledger-chip:focus-visible {
 
 .quotations-first-run__link {
   min-height: 44px;
+}
+
+/* ── Dues row: customer, amount due, one obvious reminder ─────────────── */
+/* Wide screens: the meta column on the left, the buttons on the right. */
+.invoice-row--dues,
+.invoice-row--dues:has(> .invoice-row__actions) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.invoice-row--dues .invoice-row__price {
+  text-align: left;
+}
+
+.invoice-row--dues .invoice-row__customer {
+  justify-self: start;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.invoice-row--dues .invoice-row__actions {
+  align-items: center;
+  /* Keeps the "no phone" hint from widening this column and squeezing the meta. */
+  max-width: 400px;
+}
+
+.invoice-row--dues .invoice-row__action-pair {
+  display: contents;
+}
+
+.invoice-row--dues .invoice-row__no-phone {
+  order: 3;
+  flex: 1 0 100%;
+  display: grid;
+  justify-items: end;
+}
+
+@media (max-width: 720px) {
+  .invoice-row--dues,
+  .invoice-row--dues:has(> .invoice-row__actions) {
+    grid-template-columns: 1fr;
+    row-gap: 6px;
+  }
+
+  /* The name is a link to the customer page: 44px to tap, drawn at text height. */
+  .invoice-row--dues .invoice-row__customer {
+    display: flex;
+    align-items: center;
+    justify-self: stretch;
+    min-height: 44px;
+    margin-block: -9.4px;
+  }
+
+  .invoice-row--dues .invoice-row__actions {
+    display: grid;
+    gap: 6px;
+  }
+
+  /* Full-size buttons on a phone, not the 30px small ones. */
+  .invoice-row--dues .invoice-row__actions .button {
+    min-height: 44px;
+    padding: 9px 16px;
+    font-size: 0.9rem;
+    border-radius: 12px;
+  }
+
+  .invoice-row--dues .invoice-row__no-phone {
+    order: 0;
+    justify-items: center;
+    text-align: center;
+    gap: 1px;
+  }
+
+  .invoice-row--dues .invoice-row__no-phone .link-button {
+    font-size: 0.8rem;
+    text-decoration: underline;
+  }
+
+  .invoice-row--dues .invoice-row__action-pair {
+    display: flex;
+    gap: 8px;
+  }
+
+  /* "Payment received" keeps its own width, "View bill" takes the rest. */
+  .invoice-row--dues .invoice-row__action-pair .button {
+    flex: 1 1 auto;
+  }
+
+  .invoice-row--dues .invoice-row__action-pair .button:first-child:not(:last-child) {
+    flex: 0 0 auto;
+  }
 }
 
 /* Shown by PageErrorBoundary when a page fails to load or render. Sits at the top of the page area. */
