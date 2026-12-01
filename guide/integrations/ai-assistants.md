@@ -1,6 +1,10 @@
 ---
 title: "Connect ChatGPT or Claude to your books"
 description: "Connect Claude, ChatGPT or another MCP client to Simple Invoicing and ask about unpaid invoices, profit, stock and GST in plain English."
+head:
+  - - script
+    - type: application/ld+json
+    - '{"@context":"https://schema.org","@type":"VideoObject","name":"ChatGPT se apna billing poochho | Simple Invoicing + ChatGPT Setup (Free)","description":"A 1.5-minute Hinglish video with subtitles: connect Simple Invoicing to ChatGPT as a custom connector, then ask about unpaid invoices and stock, and create an invoice.","thumbnailUrl":["https://i.ytimg.com/vi/5uzLToAxPwo/hqdefault.jpg"],"uploadDate":"2026-11-16T14:35:07-08:00","duration":"PT1M35S","embedUrl":"https://www.youtube-nocookie.com/embed/5uzLToAxPwo","contentUrl":"https://youtu.be/5uzLToAxPwo"}'
 ---
 
 # Connect an AI assistant
