@@ -7,6 +7,38 @@ description: "Run your own copy of Simple Invoicing, the open-source GST billing
 
 Simple Invoicing is open source under the MIT licence. If you would rather not run a server, use the [hosted version](https://app.gstbill.in/register). This page is for people comfortable with Docker and server administration.
 
+## Install in one command
+
+On a Linux server or a Mac with [Docker](https://docs.docker.com/get-docker/) (with Docker Compose v2), this sets up your own copy of the same online web app:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nikhilb2/simple-invoicing-free-gst-billing-software/main/install.sh -o install.sh
+less install.sh   # optional: read it first
+sh install.sh
+```
+
+The first two lines download the script so you can read it before you run it. The script:
+
+1. Checks that Docker, Compose v2, `curl` and `tar` are available. If not, it stops and tells you what to install.
+2. Downloads one pinned release from GitHub into `./simple-invoicing`. Set `SI_DIR` to use another folder.
+3. Asks for the address people will open (default: this machine's address) and the web port (default 80). Set `SI_URL` and `SI_PORT` to skip the questions, for example in an unattended install.
+4. Writes `.env`, `backend/.env.production` and `frontend/.env.production` once, with a random secret key and database password, `DEBUG=false` and no analytics. The files are readable only by you. If they already exist, they are kept.
+5. Keeps the database reachable from this server only (`127.0.0.1`).
+6. Builds and starts everything, waits for the backend, and creates the first admin.
+7. Prints the address, the admin email and a generated password, once. **Change that password under Settings after you log in.**
+
+Run the script again at any time: it keeps your settings, secrets and data. To update to a newer release, use its tag:
+
+```bash
+SI_VERSION=<new tag> sh install.sh
+```
+
+To stop or start the app, run `docker compose --profile prod stop` or `docker compose --profile prod start` in the install folder. To back up, run `docker compose exec -T db pg_dump -U simple_user simple_invoicing > backup.sql` there, and keep a copy of `backend/.env.production`.
+
+The address is plain `http`. For `https`, put a reverse proxy such as [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) or nginx in front. This is the same online web app on your own server, not an offline or desktop version.
+
+The rest of this page describes the manual steps and every setting.
+
 ## Try it locally
 
 You need [Docker](https://docs.docker.com/get-docker/) with Docker Compose.

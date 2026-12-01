@@ -168,7 +168,19 @@ To use the app without installing anything, [create an account](https://app.gstb
 - [Docker](https://docs.docker.com/get-docker/) & Docker Compose
 - Or: Python 3.11, Node.js 22+, PostgreSQL 16+
 
-### Option 1: Docker (recommended)
+### Option 1: one command (Docker)
+
+On a Linux server or a Mac with [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2, this sets up your own production copy of the same online web app:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nikhilb2/simple-invoicing-free-gst-billing-software/main/install.sh -o install.sh
+less install.sh   # optional: read it first
+sh install.sh
+```
+
+The script checks Docker, downloads one pinned release from GitHub, asks for the address people will open and the web port, writes the settings files with fresh random secrets, keeps Postgres reachable from the server only, starts everything and prints the admin login once. Run it again to keep your settings; update with `SI_VERSION=<new tag> sh install.sh`. Nothing is sent to analytics. See the [self-hosting guide](https://guide.gstbill.in/integrations/self-hosting) for details.
+
+### Option 2: Docker, by hand (development)
 
 ```bash
 # Clone the repository
@@ -194,7 +206,7 @@ The app will be available at:
 - **Backend API**: http://localhost:8000
 - **API Docs (Swagger)**: http://localhost:8000/docs
 
-### Option 2: Manual Setup
+### Option 3: Manual Setup
 
 <details>
 <summary>Click to expand manual setup instructions</summary>

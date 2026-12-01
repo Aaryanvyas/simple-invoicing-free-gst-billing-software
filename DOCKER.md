@@ -7,6 +7,18 @@ This guide explains how to run the Simple Invoicing application using Docker and
 - Docker (version 20.10+)
 - Docker Compose (version 1.29+)
 
+## One-command install (production)
+
+To run your own production copy, `install.sh` does the steps below for you: it downloads a pinned release, creates `.env`, `backend/.env.production` and `frontend/.env.production` with random secrets, binds Postgres to `127.0.0.1`, starts the `prod` profile and creates the first admin.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nikhilb2/simple-invoicing-free-gst-billing-software/main/install.sh -o install.sh
+less install.sh   # optional: read it first
+sh install.sh
+```
+
+Set `SI_URL`, `SI_PORT` and `SI_DIR` to skip the questions or change the folder. Update with `SI_VERSION=<new tag> sh install.sh`; existing settings and data are kept. The rest of this page is for doing it by hand or for development.
+
 ## Quick Start
 
 ### 1. Set up environment variables
