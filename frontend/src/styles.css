@@ -1957,6 +1957,34 @@ input[type='radio'] {
   transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
 }
 
+/* iOS Safari draws date inputs wider than width: 100% and centres the value,
+   so the field ran past the card on iPhones (#1235). */
+.input[type='date'],
+.input[type='month'],
+.input[type='time'],
+.input[type='datetime-local'] {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Only iOS: drop the native control box, which ignores the field's width. */
+@supports (-webkit-touch-callout: none) {
+  .input[type='date'],
+  .input[type='month'],
+  .input[type='time'],
+  .input[type='datetime-local'] {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+}
+
+/* iOS centres the date by default; every other field starts on the left. */
+.input::-webkit-date-and-time-value {
+  text-align: left;
+  margin: 0;
+}
+
 .input:focus,
 .select:focus,
 .textarea:focus {
