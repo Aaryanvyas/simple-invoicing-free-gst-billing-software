@@ -35,7 +35,17 @@ SI_VERSION=<new tag> sh install.sh
 
 To stop or start the app, run `docker compose --profile prod stop` or `docker compose --profile prod start` in the install folder. To back up, run `docker compose exec -T db pg_dump -U simple_user simple_invoicing > backup.sql` there, and keep a copy of `backend/.env.production`.
 
-The address is plain `http`. For `https`, put a reverse proxy such as [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) or nginx in front. This is the same online web app on your own server, not an offline or desktop version.
+Re-runs and updates keep your settings files as they are: `SI_URL`, `SI_PORT` and `SI_API_URL` only apply to the first install. To change the address later, edit `.env`, `backend/.env.production` and `frontend/.env.production` and run the script again. A new release can add settings, so after an update compare your files with the `.env.example` files.
+
+The address is plain `http`. For `https`, put a reverse proxy such as [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) or nginx in front, and let it serve the API on the same site: send `/api/*` to `127.0.0.1:8000` and everything else to `127.0.0.1:80`. Then install with both addresses:
+
+```bash
+SI_URL=https://bill.example.com SI_API_URL=https://bill.example.com sh install.sh
+```
+
+If `SI_URL` starts with `https` and `SI_API_URL` is missing, the script stops and tells you this, because nothing serves `https` on port 8000.
+
+This is the same online web app on your own server, not an offline or desktop version.
 
 The rest of this page describes the manual steps and every setting.
 

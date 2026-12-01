@@ -5,7 +5,7 @@ This guide explains how to run the Simple Invoicing application using Docker and
 ## Prerequisites
 
 - Docker (version 20.10+)
-- Docker Compose (version 1.29+)
+- Docker Compose v2 (the `docker compose` command, as used on this page and by `install.sh`). The old `docker-compose` 1.x is not supported.
 
 ## One-command install (production)
 
@@ -18,6 +18,10 @@ sh install.sh
 ```
 
 Set `SI_URL`, `SI_PORT` and `SI_DIR` to skip the questions or change the folder. Update with `SI_VERSION=<new tag> sh install.sh`; existing settings and data are kept. The rest of this page is for doing it by hand or for development.
+
+**https:** nothing in the stack serves TLS. Put a reverse proxy (Caddy, nginx) in front that sends `/api/*` to `127.0.0.1:8000` and everything else to `127.0.0.1:80` (or your `SI_PORT`), and install with both addresses on that site: `SI_URL=https://bill.example.com SI_API_URL=https://bill.example.com sh install.sh`. With an `https` `SI_URL` and no `SI_API_URL`, the script stops and says so.
+
+**Re-runs and updates keep the settings files as they are.** `SI_URL`, `SI_PORT` and `SI_API_URL` only apply to the first install; to change them later, edit `.env`, `backend/.env.production` and `frontend/.env.production` and run the script again. A new release can add settings: compare your files with the `.env.example` files after an update.
 
 ## Quick Start
 

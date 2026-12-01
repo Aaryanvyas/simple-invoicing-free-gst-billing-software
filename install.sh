@@ -194,6 +194,10 @@ resolve_addresses() {
   WEB_URL=$SI_URL
   if [ -n "$SI_API_URL" ]; then
     API_ORIGIN=${SI_API_URL%/}
+  elif [ "$_scheme" = "https" ]; then
+    # Nothing here serves TLS on the API port, so https://host:8000 would not
+    # work. With https the reverse proxy must serve the API too.
+    die "$SI_URL is an https address, so also set SI_API_URL to the https address your reverse proxy serves the API on. Easiest: send /api/* on the same site to 127.0.0.1:$SI_API_PORT and everything else to 127.0.0.1:$WEB_PORT, then run: SI_URL=$SI_URL SI_API_URL=$SI_URL sh install.sh"
   else
     API_ORIGIN="$_scheme://$_host:$SI_API_PORT"
   fi
@@ -289,18 +293,25 @@ wait_for_backend() {
   die "The backend did not become ready in ${SI_HEALTH_TIMEOUT}s. See why with: cd $SI_DIR && docker compose logs backend"
 }
 
-# Creates the first admin only when there are no users. Prints the password
-# when it created one, and nothing otherwise.
+# Creates the first admin only when there are no users. Sets ADMIN_STATE to
+# "exists", "created" (ADMIN_PW holds the password) or "failed" (ADMIN_LOG
+# holds the error output).
 create_admin() {
+  ADMIN_STATE=failed
+  ADMIN_PW=""
+  ADMIN_LOG=""
   _user=$(get_kv .env POSTGRES_USER)
   _db=$(get_kv .env POSTGRES_DB)
   _count=$(docker compose exec -T db psql -U "$_user" -d "$_db" -tAc 'SELECT count(*) FROM users' 2>/dev/null | tr -d '[:space:]') || _count=""
-  if [ -n "$_count" ] && [ "$_count" != "0" ]; then
-    return 0
-  fi
+  case "$_count" in
+    '' | *[!0-9]*) ;;  # couldn't count: try to create, and report a failure honestly
+    0) ;;
+    *) ADMIN_STATE=exists; return 0 ;;
+  esac
   _pw=$(rand_alnum 16)
-  if docker compose exec -T backend python seed_admin.py --email "$SI_ADMIN_EMAIL" --password "$_pw" >/dev/null 2>&1; then
-    printf '%s' "$_pw"
+  if ADMIN_LOG=$(docker compose exec -T backend python seed_admin.py --email "$SI_ADMIN_EMAIL" --password "$_pw" 2>&1); then
+    ADMIN_STATE=created
+    ADMIN_PW=$_pw
   fi
 }
 
@@ -329,20 +340,30 @@ main() {
     || die "Docker Compose could not start the stack. See the messages above, or run: cd $_dir && docker compose logs"
   wait_for_backend
 
-  _admin_pw=$(create_admin)
+  create_admin
 
   say ""
   say "Simple Invoicing $SI_VERSION is running."
   say ""
   say "  Open:     $WEB_URL"
-  if [ -n "$_admin_pw" ]; then
-    say "  Email:    $SI_ADMIN_EMAIL"
-    say "  Password: $_admin_pw"
-    say ""
-    say "  This password is shown only once. Change it under Settings after you log in."
-  else
-    say "  Users already exist, so no admin was created. Log in with your existing account."
-  fi
+  case "$ADMIN_STATE" in
+    created)
+      say "  Email:    $SI_ADMIN_EMAIL"
+      say "  Password: $ADMIN_PW"
+      say ""
+      say "  This password is shown only once. Change it under Settings after you log in."
+      ;;
+    exists)
+      say "  Users already exist, so no admin was created. Log in with your existing account."
+      ;;
+    *)
+      say "  The first admin could NOT be created. The error was:"
+      printf '%s\n' "$ADMIN_LOG" | tail -n 15 | sed 's/^/    /'
+      say ""
+      say "  Create it yourself (pick your own email and password):"
+      say "    cd $_dir && docker compose exec backend python seed_admin.py --email you@example.com --password '<a strong password>'"
+      ;;
+  esac
   say ""
   say "  Files and data are in: $_dir"
   say "  Stop:     cd $_dir && docker compose --profile prod stop"

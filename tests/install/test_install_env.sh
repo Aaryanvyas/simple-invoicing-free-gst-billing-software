@@ -77,6 +77,19 @@ cp "$D/backend/.env.example" "$D3/backend/.env.example"
 cp "$D/frontend/.env.example" "$D3/frontend/.env.example"
 check "non-numeric port is refused" sh -c "! SI_ONLY_WRITE_ENV=1 SI_DIR='$D3' SI_URL=http://x SI_PORT=abc sh '$ROOT/install.sh' </dev/null >/dev/null 2>&1"
 
+# An https address needs SI_API_URL: nothing serves TLS on the API port.
+D4="$TMP/si4"
+mkdir -p "$D4/backend" "$D4/frontend"
+cp "$D/.env.example" "$D4/.env.example"
+cp "$D/backend/.env.example" "$D4/backend/.env.example"
+cp "$D/frontend/.env.example" "$D4/frontend/.env.example"
+check "https without SI_API_URL is refused" sh -c "! SI_ONLY_WRITE_ENV=1 SI_DIR='$D4' SI_URL=https://bill.example.com SI_PORT=80 sh '$ROOT/install.sh' </dev/null >/dev/null 2>&1"
+check "the refusal names SI_API_URL" sh -c "SI_ONLY_WRITE_ENV=1 SI_DIR='$D4' SI_URL=https://bill.example.com SI_PORT=80 sh '$ROOT/install.sh' </dev/null 2>&1 | grep -q 'SI_API_URL'"
+check "nothing written after the refusal" test ! -f "$D4/backend/.env.production"
+SI_ONLY_WRITE_ENV=1 SI_DIR="$D4" SI_URL=https://bill.example.com SI_API_URL=https://bill.example.com SI_PORT=80 sh "$ROOT/install.sh" </dev/null >/dev/null
+check "https with SI_API_URL: API on the same site" test "$(value "$D4/frontend/.env.production" VITE_API_BASE_URL)" = "https://bill.example.com/api"
+check "https with SI_API_URL: public API URL" test "$(value "$D4/backend/.env.production" PUBLIC_API_BASE_URL)" = "https://bill.example.com"
+
 if [ "$fails" -ne 0 ]; then
   printf '%s check(s) failed\n' "$fails"
   exit 1
