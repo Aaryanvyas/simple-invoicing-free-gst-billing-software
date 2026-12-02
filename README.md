@@ -178,7 +178,7 @@ less install.sh   # optional: read it first
 sh install.sh
 ```
 
-The script checks Docker, downloads one pinned release from GitHub, asks for the address people will open and the web port, writes the settings files with fresh random secrets, keeps Postgres reachable from the server only, starts everything and prints the admin login once. Run it again to keep your settings; update with `SI_VERSION=<new tag> sh install.sh`. For `https`, put a reverse proxy in front that sends `/api/*` to port 8000 and the rest to port 80, and install with `SI_URL=https://your.site SI_API_URL=https://your.site sh install.sh`. Nothing is sent to analytics. See the [self-hosting guide](https://guide.gstbill.in/integrations/self-hosting) for details.
+The script checks Docker, downloads one pinned release from GitHub, asks for the address people will open and the web port, writes the settings files with fresh random secrets, keeps Postgres reachable from the server only, starts everything and prints the admin login once. Run it again to keep your settings; update with `SI_VERSION=<new tag> sh install.sh`. Only the web port is open to other computers: the web server passes `/api` to the backend, whose own port (8000) is reachable from the server only. For `https`, put a reverse proxy such as Caddy in front that sends everything to the web port, and install with `SI_URL=https://your.site sh install.sh`. Nothing is sent to analytics. See the [self-hosting guide](https://guide.gstbill.in/integrations/self-hosting) for details.
 
 ### Option 2: Docker, by hand (development)
 

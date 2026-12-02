@@ -19,9 +19,15 @@ sh install.sh
 
 Set `SI_URL`, `SI_PORT` and `SI_DIR` to skip the questions or change the folder. Update with `SI_VERSION=<new tag> sh install.sh`; existing settings and data are kept. The rest of this page is for doing it by hand or for development.
 
-**https:** nothing in the stack serves TLS. Put a reverse proxy (Caddy, nginx) in front that sends `/api/*` to `127.0.0.1:8000` and everything else to `127.0.0.1:80` (or your `SI_PORT`), and install with both addresses on that site: `SI_URL=https://bill.example.com SI_API_URL=https://bill.example.com sh install.sh`. With an `https` `SI_URL` and no `SI_API_URL`, the script stops and says so.
+**One public port.** The web container's nginx serves the app and passes `/api` (plus `/mcp`, `/.well-known/` and `/s/`) to the backend over the Docker network, using `frontend/nginx.compose.conf`. The backend's own port (`BACKEND_HOST_PORT`, default 8000) is published on `127.0.0.1` only, so other computers cannot reach the API except through the web port. The web app calls `/api` on whatever address it was opened from, so moving to a new domain or IP needs no rebuild.
 
-**Re-runs and updates keep the settings files as they are.** `SI_URL`, `SI_PORT` and `SI_API_URL` only apply to the first install; to change them later, edit `.env`, `backend/.env.production` and `frontend/.env.production` and run the script again. A new release can add settings: compare your files with the `.env.example` files after an update.
+**https:** nothing in the stack serves TLS. Put a reverse proxy (Caddy, nginx) in front that sends everything to `127.0.0.1:80` (or your `SI_PORT`), and install with the https address: `SI_URL=https://bill.example.com sh install.sh`. Pass `Host`, `X-Forwarded-For` and `X-Forwarded-Proto` on, and allow request bodies up to 200 MB (backup restores).
+
+**Updating from v2026.12.01.2 or older:** those copies had the API on a public port 8000. On an update the script moves `VITE_API_BASE_URL` and `PUBLIC_API_BASE_URL` to the same-origin address and the API port is no longer open; if you changed those settings by hand, set `VITE_API_BASE_URL=/api` and `PUBLIC_API_BASE_URL` to your web address yourself.
+
+**New install:** it starts with one company, named "Default Company", and a limit of one company. To allow more, raise `max_companies` in the database: `docker compose exec db psql -U <POSTGRES_USER> -d <POSTGRES_DB> -c "UPDATE global_settings SET max_companies = 5"`.
+
+**Re-runs and updates keep the settings files as they are.** `SI_URL` and `SI_PORT` only apply to the first install; to change them later, edit `.env`, `backend/.env.production` and `frontend/.env.production` and run the script again. A new release can add settings: compare your files with the `.env.example` files after an update.
 
 ## Quick Start
 
@@ -57,7 +63,7 @@ This will:
 | Service      | Production          | Development              |
 |-------------|---------------------|--------------------------|
 | Frontend    | http://localhost     | http://localhost:5173     |
-| Backend API | http://localhost:8000 | http://localhost:8000    |
+| Backend API | http://localhost/api (also http://127.0.0.1:8000 on the server itself) | http://localhost:8000    |
 | Database    | localhost:5432       | localhost:5432           |
 
 ### 4. Seed initial data (optional)
@@ -185,12 +191,7 @@ Ensure the nginx configuration is correct and backend is accessible.
 
 ### Port conflicts
 
-If ports 80, 8000, or 5432 are already in use, modify the ports in `docker-compose.yml`:
-
-```yaml
-ports:
-  - "8080:8000"  # Map 8080 on host to 8000 in container
-```
+If ports 80, 8000, or 5432 are already in use, set `FRONTEND_HOST_PORT`, `BACKEND_HOST_PORT` or `DB_HOST_PORT` in `.env` (for example `FRONTEND_HOST_PORT=8080`). In the `prod` profile the backend port is bound to `127.0.0.1`; people use the web port.
 
 ## Environment Variables
 
@@ -208,8 +209,8 @@ SECRET_KEY=your-very-secure-secret-key
 ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=30
 
-# Frontend API
-VITE_API_BASE_URL=http://localhost:8000/api
+# Frontend API (same address the page came from; nginx passes it to the backend)
+VITE_API_BASE_URL=/api
 ```
 
 Then update `docker-compose.yml` to use the `.env` file:

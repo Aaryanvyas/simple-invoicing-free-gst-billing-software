@@ -35,15 +35,15 @@ SI_VERSION=<new tag> sh install.sh
 
 To stop or start the app, run `docker compose --profile prod stop` or `docker compose --profile prod start` in the install folder. To back up, run `docker compose exec -T db pg_dump -U simple_user simple_invoicing > backup.sql` there, and keep a copy of `backend/.env.production`.
 
-Re-runs and updates keep your settings files as they are: `SI_URL`, `SI_PORT` and `SI_API_URL` only apply to the first install. To change the address later, edit `.env`, `backend/.env.production` and `frontend/.env.production` and run the script again. A new release can add settings, so after an update compare your files with the `.env.example` files.
+Re-runs and updates keep your settings files as they are: `SI_URL` and `SI_PORT` only apply to the first install. To change the address later, edit `.env`, `backend/.env.production` and `frontend/.env.production` and run the script again. A new release can add settings, so after an update compare your files with the `.env.example` files.
 
-The address is plain `http`. For `https`, put a reverse proxy such as [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) or nginx in front, and let it serve the API on the same site: send `/api/*` to `127.0.0.1:8000` and everything else to `127.0.0.1:80`. Then install with both addresses:
+Only the web port is open to other computers. The web server passes `/api` to the backend inside Docker, and the backend's own port (8000) listens on `127.0.0.1` only.
+
+The address is plain `http`. For `https`, put a reverse proxy such as [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) or nginx in front that sends everything on your site to `127.0.0.1:80` (your web port), then install with the https address:
 
 ```bash
-SI_URL=https://bill.example.com SI_API_URL=https://bill.example.com sh install.sh
+SI_URL=https://bill.example.com sh install.sh
 ```
-
-If `SI_URL` starts with `https` and `SI_API_URL` is missing, the script stops and tells you this, because nothing serves `https` on port 8000.
 
 This is the same online web app on your own server, not an offline or desktop version.
 
@@ -86,7 +86,7 @@ Use `make prod`, or `docker compose --profile prod up -d`, behind a reverse prox
 | `DATABASE_URL` | Your PostgreSQL database, with strong credentials. |
 | `DEBUG` | `false` |
 
-In the frontend, set `VITE_API_BASE_URL=/api`.
+In the frontend, set `VITE_API_BASE_URL=/api`. The Docker setup already serves `/api` from the same address as the app and keeps the backend port on `127.0.0.1` only, so only the web port is open.
 
 **Usually also set:**
 
@@ -106,7 +106,7 @@ By default a copy runs as one organisation (`DEPLOYMENT_MODE=single_tenant`):
 
 - There is no public sign-up. Create users through the [API](../getting-started/team#add-team-members).
 - Every user reaches every company with one role.
-- You can have one company until `global_settings.max_companies` is raised in the database.
+- A new install starts with one company, named "Default Company", and a limit of one company. To allow more, run `UPDATE global_settings SET max_companies = 5;` in the database (for the Docker install: `docker compose exec db psql -U <POSTGRES_USER> -d <POSTGRES_DB>`).
 - Sending email needs an [SMTP configuration](../settings/email#on-a-self-hosted-copy).
 - [Backups](../settings/backups) are yours to run and keep.
 

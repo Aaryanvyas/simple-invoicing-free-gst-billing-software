@@ -14,8 +14,7 @@
 #   SI_DIR         install directory (default: ./simple-invoicing)
 #   SI_URL         address people will open, e.g. http://203.0.113.10 or https://bill.example.com
 #   SI_PORT        web port on this machine (default: 80)
-#   SI_API_PORT    API port on this machine (default: 8000)
-#   SI_API_URL     public address of the API (default: same host as SI_URL, on SI_API_PORT)
+#   SI_API_PORT    API port, bound to 127.0.0.1 only; the web port serves /api (default: 8000)
 #   SI_DB_PORT     Postgres port, bound to 127.0.0.1 only (default: 5433)
 #   SI_ADMIN_EMAIL email of the first admin (default: admin@simple.dev)
 #   SI_PROJECT     Docker Compose project name (default: simple_invoicing)
@@ -32,7 +31,6 @@ SI_DB_PORT="${SI_DB_PORT:-5433}"
 SI_ADMIN_EMAIL="${SI_ADMIN_EMAIL:-admin@simple.dev}"
 SI_PROJECT="${SI_PROJECT:-simple_invoicing}"
 SI_URL="${SI_URL:-}"
-SI_API_URL="${SI_API_URL:-}"
 SI_ONLY_WRITE_ENV="${SI_ONLY_WRITE_ENV:-}"
 SI_HEALTH_TIMEOUT="${SI_HEALTH_TIMEOUT:-240}"
 
@@ -156,15 +154,15 @@ download_release() {
 
 # ---------------------------------------------------------------- settings
 
-# Sets WEB_URL, WEB_PORT and API_ORIGIN from the answers, or from the existing
-# files on a re-run.
+# Sets WEB_URL and WEB_PORT from the answers, or from the existing files on a
+# re-run. The API is served by the web container's nginx under /api on the same
+# address, so there is no separate API address.
 resolve_addresses() {
   if [ -f "$SI_DIR/.env" ] && [ -f "$SI_DIR/backend/.env.production" ] \
     && [ -f "$SI_DIR/frontend/.env.production" ] && [ -z "$SI_URL" ] && [ -z "$SI_PORT" ]; then
     WEB_URL=$(get_kv "$SI_DIR/backend/.env.production" PUBLIC_APP_BASE_URL)
-    API_ORIGIN=$(get_kv "$SI_DIR/backend/.env.production" PUBLIC_API_BASE_URL)
     WEB_PORT=$(get_kv "$SI_DIR/.env" FRONTEND_HOST_PORT)
-    if [ -n "$WEB_URL" ] && [ -n "$API_ORIGIN" ] && [ -n "$WEB_PORT" ]; then
+    if [ -n "$WEB_URL" ] && [ -n "$WEB_PORT" ]; then
       return 0
     fi
   fi
@@ -192,15 +190,6 @@ resolve_addresses() {
     SI_URL="$_scheme://$_host:$WEB_PORT"
   fi
   WEB_URL=$SI_URL
-  if [ -n "$SI_API_URL" ]; then
-    API_ORIGIN=${SI_API_URL%/}
-  elif [ "$_scheme" = "https" ]; then
-    # Nothing here serves TLS on the API port, so https://host:8000 would not
-    # work. With https the reverse proxy must serve the API too.
-    die "$SI_URL is an https address, so also set SI_API_URL to the https address your reverse proxy serves the API on. Easiest: send /api/* on the same site to 127.0.0.1:$SI_API_PORT and everything else to 127.0.0.1:$WEB_PORT, then run: SI_URL=$SI_URL SI_API_URL=$SI_URL sh install.sh"
-  else
-    API_ORIGIN="$_scheme://$_host:$SI_API_PORT"
-  fi
 }
 
 write_env_files() {
@@ -224,12 +213,14 @@ write_env_files() {
     set_kv "$_root_env" DATABASE_URL "postgresql://$_db_user:$_db_pass@db:5432/$_db_name"
     set_kv "$_root_env" SECRET_KEY "$(rand_alnum 48)"
     set_kv "$_root_env" DEBUG "false"
-    set_kv "$_root_env" VITE_API_BASE_URL "$API_ORIGIN/api"
+    set_kv "$_root_env" VITE_API_BASE_URL "/api"
     set_kv "$_root_env" VITE_LOG_LEVEL "info"
     set_kv "$_root_env" COMPOSE_PROJECT_NAME "$SI_PROJECT"
     # Postgres only on this machine. A bind address in front of the port works
     # with every release's docker-compose.yml ("${DB_HOST_PORT}:5432").
     set_kv "$_root_env" DB_HOST_PORT "127.0.0.1:$SI_DB_PORT"
+    # docker-compose.yml binds this to 127.0.0.1 itself; people reach the API
+    # through the web port.
     set_kv "$_root_env" BACKEND_HOST_PORT "$SI_API_PORT"
     set_kv "$_root_env" FRONTEND_HOST_PORT "$WEB_PORT"
     say "Wrote $_root_env"
@@ -252,7 +243,7 @@ write_env_files() {
     set_kv "$_backend_env" ENVIRONMENT "production"
     set_kv "$_backend_env" DEPLOYMENT_MODE "single_tenant"
     set_kv "$_backend_env" PUBLIC_APP_BASE_URL "$WEB_URL"
-    set_kv "$_backend_env" PUBLIC_API_BASE_URL "$API_ORIGIN"
+    set_kv "$_backend_env" PUBLIC_API_BASE_URL "$WEB_URL"
     set_kv "$_backend_env" CORS_ORIGINS "$WEB_URL"
     # No telemetry, and no calls to other people's servers.
     set_kv "$_backend_env" POSTHOG_PROJECT_API_KEY ""
@@ -263,10 +254,11 @@ write_env_files() {
   fi
   chmod 600 "$_backend_env"
 
-  # The web app is built with the API address inside it, so this is a build-time file.
+  # Build-time file. /api is the same address the page came from, where nginx
+  # forwards it to the backend, so nothing here depends on the server's address.
   if [ ! -f "$_front_env" ]; then
     cp "$SI_DIR/frontend/.env.example" "$_front_env"
-    set_kv "$_front_env" VITE_API_BASE_URL "$API_ORIGIN/api"
+    set_kv "$_front_env" VITE_API_BASE_URL "/api"
     set_kv "$_front_env" VITE_LOG_LEVEL "info"
     set_kv "$_front_env" VITE_POSTHOG_PROJECT_TOKEN ""
     say "Wrote $_front_env"
@@ -274,6 +266,30 @@ write_env_files() {
     say "Keeping existing $_front_env"
   fi
   chmod 600 "$_front_env"
+}
+
+# Releases up to v2026.12.01.2 wrote the API's own address (http://host:8000)
+# into the settings. The API port is now loopback-only, so on an update move
+# such a copy to the same-origin /api. Only the exact values the old script
+# wrote are touched; anything edited by hand is left alone.
+migrate_old_api_address() {
+  _be="$SI_DIR/backend/.env.production"
+  _fe="$SI_DIR/frontend/.env.production"
+  _re="$SI_DIR/.env"
+  [ -f "$_be" ] && [ -f "$_fe" ] || return 0
+  _old_api=$(get_kv "$_be" PUBLIC_API_BASE_URL)
+  _app=$(get_kv "$_be" PUBLIC_APP_BASE_URL)
+  [ -n "$_old_api" ] && [ -n "$_app" ] && [ "$_old_api" != "$_app" ] || return 0
+  [ "$(get_kv "$_fe" VITE_API_BASE_URL)" = "$_old_api/api" ] || return 0
+  # The old script's address was the web address's host on the API port.
+  _h=${_app#*://}
+  _h=${_h%%/*}
+  _h=${_h%%:*}
+  [ "$_old_api" = "${_app%%://*}://$_h:$(get_kv "$_re" BACKEND_HOST_PORT)" ] || return 0
+  set_kv "$_fe" VITE_API_BASE_URL "/api"
+  [ -f "$_re" ] && [ "$(get_kv "$_re" VITE_API_BASE_URL)" = "$_old_api/api" ] && set_kv "$_re" VITE_API_BASE_URL "/api"
+  set_kv "$_be" PUBLIC_API_BASE_URL "$_app"
+  say "Updated the API address in your settings: the API is now served at $_app/api and port $(get_kv "$_re" BACKEND_HOST_PORT) is no longer open to other computers."
 }
 
 # ---------------------------------------------------------------- run
@@ -327,6 +343,7 @@ main() {
 
   resolve_addresses
   write_env_files
+  migrate_old_api_address
 
   if [ -n "$SI_ONLY_WRITE_ENV" ]; then
     say "Settings written, stopping here because SI_ONLY_WRITE_ENV is set."

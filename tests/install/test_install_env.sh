@@ -45,7 +45,9 @@ check "DEBUG=false" test "$(value "$B" DEBUG)" = false
 check "DEPLOYMENT_MODE=single_tenant" test "$(value "$B" DEPLOYMENT_MODE)" = single_tenant
 check "PostHog keys empty" test -z "$(value "$B" POSTHOG_PROJECT_API_KEY)$(value "$F" VITE_POSTHOG_PROJECT_TOKEN)"
 check "public URLs set" test "$(value "$B" PUBLIC_APP_BASE_URL)" = "http://203.0.113.7:8080"
-check "API URL in frontend build file" test "$(value "$F" VITE_API_BASE_URL)" = "http://203.0.113.7:8000/api"
+check "frontend build calls /api on its own address" test "$(value "$F" VITE_API_BASE_URL)" = "/api"
+check "root .env calls /api on its own address" test "$(value "$R" VITE_API_BASE_URL)" = "/api"
+check "public API address is the web address" test "$(value "$B" PUBLIC_API_BASE_URL)" = "http://203.0.113.7:8080"
 check "CORS allows the web address" test "$(value "$B" CORS_ORIGINS)" = "http://203.0.113.7:8080"
 check "Postgres bound to 127.0.0.1" sh -c "value() { sed -n \"s/^\$2=//p\" \"\$1\"; }; value '$R' DB_HOST_PORT | grep -q '^127\\.0\\.0\\.1:'"
 check ".env chmod 600" test "$(mode "$R")" = 600
@@ -77,18 +79,40 @@ cp "$D/backend/.env.example" "$D3/backend/.env.example"
 cp "$D/frontend/.env.example" "$D3/frontend/.env.example"
 check "non-numeric port is refused" sh -c "! SI_ONLY_WRITE_ENV=1 SI_DIR='$D3' SI_URL=http://x SI_PORT=abc sh '$ROOT/install.sh' </dev/null >/dev/null 2>&1"
 
-# An https address needs SI_API_URL: nothing serves TLS on the API port.
+# An https address needs nothing extra: the API is served under /api on the same site.
 D4="$TMP/si4"
 mkdir -p "$D4/backend" "$D4/frontend"
 cp "$D/.env.example" "$D4/.env.example"
 cp "$D/backend/.env.example" "$D4/backend/.env.example"
 cp "$D/frontend/.env.example" "$D4/frontend/.env.example"
-check "https without SI_API_URL is refused" sh -c "! SI_ONLY_WRITE_ENV=1 SI_DIR='$D4' SI_URL=https://bill.example.com SI_PORT=80 sh '$ROOT/install.sh' </dev/null >/dev/null 2>&1"
-check "the refusal names SI_API_URL" sh -c "SI_ONLY_WRITE_ENV=1 SI_DIR='$D4' SI_URL=https://bill.example.com SI_PORT=80 sh '$ROOT/install.sh' </dev/null 2>&1 | grep -q 'SI_API_URL'"
-check "nothing written after the refusal" test ! -f "$D4/backend/.env.production"
-SI_ONLY_WRITE_ENV=1 SI_DIR="$D4" SI_URL=https://bill.example.com SI_API_URL=https://bill.example.com SI_PORT=80 sh "$ROOT/install.sh" </dev/null >/dev/null
-check "https with SI_API_URL: API on the same site" test "$(value "$D4/frontend/.env.production" VITE_API_BASE_URL)" = "https://bill.example.com/api"
-check "https with SI_API_URL: public API URL" test "$(value "$D4/backend/.env.production" PUBLIC_API_BASE_URL)" = "https://bill.example.com"
+check "https without SI_API_URL is accepted" sh -c "SI_ONLY_WRITE_ENV=1 SI_DIR='$D4' SI_URL=https://bill.example.com SI_PORT=80 sh '$ROOT/install.sh' </dev/null >/dev/null 2>&1"
+check "https: frontend calls /api" test "$(value "$D4/frontend/.env.production" VITE_API_BASE_URL)" = "/api"
+check "https: public API URL is the site" test "$(value "$D4/backend/.env.production" PUBLIC_API_BASE_URL)" = "https://bill.example.com"
+check "https: CORS allows the site" test "$(value "$D4/backend/.env.production" CORS_ORIGINS)" = "https://bill.example.com"
+
+# A copy made by the previous script (API on its own port) moves to /api on update.
+D5="$TMP/si5"
+cp -R "$D" "$D5"
+set_old() { sed "s|^$2=.*|$2=$3|" "$1" >"$1.t" && cat "$1.t" >"$1" && rm "$1.t"; }
+set_old "$D5/frontend/.env.production" VITE_API_BASE_URL "http://203.0.113.7:8000/api"
+set_old "$D5/.env" VITE_API_BASE_URL "http://203.0.113.7:8000/api"
+set_old "$D5/backend/.env.production" PUBLIC_API_BASE_URL "http://203.0.113.7:8000"
+SI_ONLY_WRITE_ENV=1 SI_DIR="$D5" sh "$ROOT/install.sh" </dev/null >/dev/null
+check "update moves the old API address to /api (frontend)" test "$(value "$D5/frontend/.env.production" VITE_API_BASE_URL)" = "/api"
+check "update moves the old API address to /api (root .env)" test "$(value "$D5/.env" VITE_API_BASE_URL)" = "/api"
+check "update moves the public API URL to the web address" test "$(value "$D5/backend/.env.production" PUBLIC_API_BASE_URL)" = "http://203.0.113.7:8080"
+# Hand-edited values are left alone.
+set_old "$D5/frontend/.env.production" VITE_API_BASE_URL "https://api.custom.example/api"
+set_old "$D5/backend/.env.production" PUBLIC_API_BASE_URL "https://api.custom.example"
+SI_ONLY_WRITE_ENV=1 SI_DIR="$D5" sh "$ROOT/install.sh" </dev/null >/dev/null
+check "a custom API address is kept" test "$(value "$D5/frontend/.env.production" VITE_API_BASE_URL)" = "https://api.custom.example/api"
+
+# Compose wiring: loopback-only API port, proxy config mounted for self-host only.
+# shellcheck disable=SC2016  # the ${...} is literal text to find in the compose file
+check "compose binds the API port to 127.0.0.1" grep -qF '"127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"' "$ROOT/docker-compose.yml"
+check "compose mounts the proxy config" grep -q 'frontend/nginx.compose.conf:/etc/nginx/conf.d/default.conf:ro' "$ROOT/docker-compose.yml"
+check "hosted nginx.conf has no backend upstream" sh -c "! grep -q 'backend' '$ROOT/frontend/nginx.conf'"
+check "frontend Dockerfile still ships nginx.conf" grep -q '^COPY nginx.conf /etc/nginx/conf.d/default.conf' "$ROOT/frontend/Dockerfile"
 
 if [ "$fails" -ne 0 ]; then
   printf '%s check(s) failed\n' "$fails"
