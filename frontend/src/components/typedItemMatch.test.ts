@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchTypedItem, productsContaining, shortItemName } from './typedItemMatch';
+import { isTypedOver, matchTypedItem, productsContaining, shortItemName } from './typedItemMatch';
 
 /* #1297: a name typed into a bill line's item box and not picked. */
 const products = [
@@ -56,5 +56,20 @@ describe('shortItemName', () => {
     const forty = 'A'.repeat(40);
     expect(shortItemName(forty)).toBe(forty);
     expect(shortItemName(`${forty}BCD`)).toBe(`${forty}…`);
+  });
+});
+
+/* #1374: the text in a picked item's box is no longer that item. */
+describe('isTypedOver', () => {
+  const toor = { name: 'Toor Dal 1kg', sku: 'TOOR1' };
+  it('is false for the name, in any case or spacing, and for the box label', () => {
+    expect(isTypedOver('Toor Dal 1kg', toor)).toBe(false);
+    expect(isTypedOver('  toor   dal 1KG ', toor)).toBe(false);
+    expect(isTypedOver('Toor Dal 1kg (TOOR1)', toor)).toBe(false);
+  });
+  it('is true for another name, a cut name and empty text', () => {
+    expect(isTypedOver('Moong Dal 1kg', toor)).toBe(true);
+    expect(isTypedOver('Toor Dal 1k', toor)).toBe(true);
+    expect(isTypedOver('', toor)).toBe(true);
   });
 });

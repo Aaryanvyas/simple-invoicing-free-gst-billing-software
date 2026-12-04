@@ -24,6 +24,7 @@ import { readStockShortage, type StockShortage } from '../features/invoices/stoc
 import SerialChips from '../pages/invoices/components/SerialChips';
 import TcsFields from '../pages/invoices/components/TcsFields';
 import { fetchTcsSections } from '../features/invoices/api';
+import { priceAfterUnpick } from '../pages/invoices/typedItem';
 import { EMPTY_TCS_FORM, buildTcsPayload, findTcsSection, reconcileTcsSection, tcsTotalsInput, type TcsFormState } from '../pages/invoices/tcsForm';
 
 type ModalInvoiceFormItem = {
@@ -475,6 +476,11 @@ export default function CreateInvoiceModal({
                           onChange={(productId, newProduct) => {
                             updateItem(item.id, 'productId', productId);
                             updateItem(item.id, 'unit_price', String(newProduct.price));
+                          }}
+                          onUnpick={(previous) => {
+                            // Typed over the picked item (#1374): no item on the line, and not the old item's price.
+                            updateItem(item.id, 'productId', '');
+                            updateItem(item.id, 'unit_price', priceAfterUnpick(item.unit_price, previous.price));
                           }}
                           required
                         />

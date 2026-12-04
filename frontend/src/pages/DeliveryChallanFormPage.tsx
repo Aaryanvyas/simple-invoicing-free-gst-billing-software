@@ -41,6 +41,7 @@ import {
 import { toIsoDate } from '../utils/dateRanges';
 import formatCurrency from '../utils/formatting';
 import { resolvePlaceOfSupply, type PlaceOfSupplyChoice } from '../utils/gstStates';
+import { priceAfterUnpick } from './invoices/typedItem';
 import type { DeliveryChallanPurpose } from '../types/api';
 
 export default function DeliveryChallanFormPage() {
@@ -373,6 +374,11 @@ export default function DeliveryChallanFormPage() {
                           onChange={(productId, picked) => updateLine(line.id, {
                             productId,
                             unitPrice: String(picked.price),
+                          })}
+                          // Typed over the picked item (#1374): no item on the line, and not the old item's price.
+                          onUnpick={(previous) => updateLine(line.id, {
+                            productId: '',
+                            unitPrice: priceAfterUnpick(line.unitPrice, previous.price),
                           })}
                           required
                         />

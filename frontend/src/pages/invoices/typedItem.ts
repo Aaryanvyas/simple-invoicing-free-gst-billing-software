@@ -101,6 +101,19 @@ export function linePickedWith<L extends { unit_price: string }>(line: L, produc
 }
 
 /**
+ * The price a line keeps when the name was typed over its picked item (#1374).
+ * A price still equal to that item's catalogue price came from the pick, so it
+ * goes: the new name is never billed at the old item's price. A price the
+ * person typed or changed stays.
+ */
+export function priceAfterUnpick(linePrice: string, previousPrice: number | string): string {
+  const typed = linePrice.trim();
+  if (!typed) return '';
+  const same = Number(typed) === Number(previousPrice) || typed === String(previousPrice);
+  return same ? '' : linePrice;
+}
+
+/**
  * The price the add-item sheet starts with when it is opened from a line. Only
  * on sales bills, quotations and proformas: on a purchase the line's price is
  * the cost, not the selling price. Never a price that came with an item picked

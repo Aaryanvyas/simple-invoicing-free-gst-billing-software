@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoPickedPrice, itemNotice, itemProblem, linePickedWith, nextUnsavedLineId, priceAfterAdd, recheckTypedLines, sheetPriceFromLine } from './typedItem';
+import { autoPickedPrice, itemNotice, itemProblem, linePickedWith, nextUnsavedLineId, priceAfterAdd, priceAfterUnpick, recheckTypedLines, sheetPriceFromLine } from './typedItem';
 
 /* #1297: what a bill line says under its item box. */
 describe('itemProblem', () => {
@@ -169,5 +169,47 @@ describe('linePickedWith', () => {
 
   it('takes the item\'s price when the person picks it from the list', () => {
     expect(linePickedWith(line, product, false).unit_price).toBe('50');
+  });
+});
+
+/* #1374: the name was typed over a picked item. With the pick dropped, the line is a typed name (#1297). */
+describe('a name typed over a picked item', () => {
+  it('is an unsaved name once the pick is dropped, not nothing', () => {
+    expect(itemProblem('', 'Moong Dal 1kg', { name: 'Moong Dal 1kg', result: 'unsaved' })).toEqual({ kind: 'item-unsaved', name: 'Moong Dal 1kg' });
+  });
+
+  it('says how many items match, when several do', () => {
+    expect(itemProblem('', 'Moong', { name: 'Moong', result: 'several', count: 3 })).toEqual({ kind: 'item-ambiguous', name: 'Moong', count: 3 });
+  });
+
+  it('shows nothing until the box is checked or the server has answered', () => {
+    expect(itemProblem('', 'Moong Dal 1kg', undefined)).toEqual({ kind: 'item-pending' });
+    expect(itemProblem('', 'Moong Dal 1kg', { name: 'Moong Dal 1kg', result: 'pending' })).toEqual({ kind: 'item-pending' });
+  });
+
+  it('is red once Create invoice was refused, with the same wording', () => {
+    const problem = itemProblem('', 'Moong Dal 1kg', { name: 'Moong Dal 1kg', result: 'unsaved' });
+    expect(itemNotice(problem, true)?.tone).toBe('error');
+    expect(itemNotice(problem, false)?.tone).toBe('hint');
+  });
+
+  it('empties a price that is still the old item\'s catalogue price', () => {
+    expect(priceAfterUnpick('140', 140)).toBe('');
+    expect(priceAfterUnpick('140', '140.00')).toBe('');
+    expect(priceAfterUnpick(' 140 ', 140)).toBe('');
+  });
+
+  it('keeps a price the person typed or changed, and an empty one', () => {
+    expect(priceAfterUnpick('150', 140)).toBe('150');
+    expect(priceAfterUnpick('', 140)).toBe('');
+  });
+
+  it('gives the item its catalogue price again when Escape puts it back on a line with the price emptied', () => {
+    const line = { unit_price: priceAfterUnpick('140', 140), typedName: 'Moong' };
+    expect(linePickedWith(line, { id: 3, price: 140 }, true)).toMatchObject({ productId: '3', unit_price: '140', typedName: '' });
+  });
+
+  it('keeps a typed price when Escape puts the item back', () => {
+    expect(linePickedWith({ unit_price: priceAfterUnpick('150', 140), typedName: 'Moong' }, { id: 3, price: 140 }, true).unit_price).toBe('150');
   });
 });

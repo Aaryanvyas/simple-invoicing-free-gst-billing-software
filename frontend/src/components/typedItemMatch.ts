@@ -48,3 +48,17 @@ export function shortItemName(name: string): string {
   const trimmed = name.trim();
   return trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed;
 }
+
+function normalised(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * Whether the text in the box of a picked item is no longer that item (#1374):
+ * it is neither the item's name nor the box's own label `Name (SKU)`, case and
+ * extra spaces ignored. Empty text counts as typed over.
+ */
+export function isTypedOver(text: string, product: { name: string; sku: string }): boolean {
+  const typed = normalised(text);
+  return typed !== normalised(product.name) && typed !== normalised(`${product.name} (${product.sku})`);
+}
