@@ -26,6 +26,7 @@ import TcsFields from '../pages/invoices/components/TcsFields';
 import { fetchTcsSections } from '../features/invoices/api';
 import { autoPickedPrice, lineUnpicked, pickReturned, type DroppedPick } from '../pages/invoices/typedItem';
 import { EMPTY_TCS_FORM, buildTcsPayload, findTcsSection, reconcileTcsSection, tcsTotalsInput, type TcsFormState } from '../pages/invoices/tcsForm';
+import { reportUnsavedBill } from '../lib/pageCompany';
 
 type ModalInvoiceFormItem = {
   id: number;
@@ -298,6 +299,11 @@ export default function CreateInvoiceModal({
   }, [loading, pristineSnapshot, draftSnapshot]);
 
   const isDirty = pristineSnapshot !== null && draftSnapshot !== pristineSnapshot;
+  // Read by the dialog another tab's company switch opens (#1313).
+  useEffect(() => {
+    reportUnsavedBill('create-invoice-modal', isDirty);
+    return () => reportUnsavedBill('create-invoice-modal', false);
+  }, [isDirty]);
 
   /* Every way out of the modal (backdrop, Escape, Close, Cancel) comes through
      here, so an edited invoice is never thrown away by a stray click. A
