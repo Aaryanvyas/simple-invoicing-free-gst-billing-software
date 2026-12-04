@@ -55,6 +55,17 @@ describe('createPressGate', () => {
     }
   });
 
+  it('ends on a right-click whose context menu gives no mouseup', () => {
+    const { gate, fire, flush } = setup();
+    const ran: string[] = [];
+    fire('mousedown');
+    gate.run(1, () => ran.push('hint'));
+    fire('contextmenu');
+    flush();
+    expect(ran).toEqual(['hint']);
+    expect(gate.pressed()).toBe(false);
+  });
+
   it('does not stack two calls for the same line, and keeps lines apart', () => {
     const { gate, fire, flush } = setup();
     const ran: string[] = [];

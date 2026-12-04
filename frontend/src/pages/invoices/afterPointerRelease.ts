@@ -37,8 +37,9 @@ export function createPressGate(target: EventTarget, defer: (fn: () => void) => 
   }
 
   const onDown = () => { down = true; };
-  /* A press released outside the window, a drag that ended, or a cancelled touch still ends the press. */
-  const endings = ['mouseup', 'dragend', 'pointercancel'] as const;
+  /* A press released outside the window, a drag that ended, a cancelled touch, or a right-click whose
+     native menu took the mouseup still ends the press. */
+  const endings = ['mouseup', 'dragend', 'pointercancel', 'contextmenu'] as const;
   target.addEventListener('mousedown', onDown, CAPTURE);
   endings.forEach((name) => target.addEventListener(name, release, CAPTURE));
 

@@ -62,3 +62,24 @@ export function isTypedOver(text: string, product: { name: string; sku: string }
   const typed = normalised(text);
   return typed !== normalised(product.name) && typed !== normalised(`${product.name} (${product.sku})`);
 }
+
+/**
+ * The item a box's `value` names: from the page's products, else the one this
+ * box picked itself. The page loads at most 500 products and the list also
+ * shows the server's search, so a picked item can be missing from `products`
+ * (#1374). Undefined when neither has it (a saved line's item past the page).
+ */
+export function knownPick<P extends MatchableProduct>(products: readonly P[], value: string, picked: P | null): P | undefined {
+  if (!value) return undefined;
+  return products.find((product) => String(product.id) === value) ?? (picked && String(picked.id) === value ? picked : undefined);
+}
+
+/**
+ * Whether this text in a box holding a pick drops the pick (#1374): the text is
+ * no longer the item's name, or the item isn't known at all (a saved line's
+ * item past the page, whose box starts empty), so any key is a new name.
+ */
+export function typingDropsPick(value: string, text: string, known: { name: string; sku: string } | undefined): boolean {
+  if (!value) return false;
+  return !known || isTypedOver(text, known);
+}

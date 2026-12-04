@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTypedOver, matchTypedItem, productsContaining, shortItemName } from './typedItemMatch';
+import { isTypedOver, knownPick, matchTypedItem, productsContaining, shortItemName, typingDropsPick } from './typedItemMatch';
 
 /* #1297: a name typed into a bill line's item box and not picked. */
 const products = [
@@ -71,5 +71,45 @@ describe('isTypedOver', () => {
     expect(isTypedOver('Moong Dal 1kg', toor)).toBe(true);
     expect(isTypedOver('Toor Dal 1k', toor)).toBe(true);
     expect(isTypedOver('', toor)).toBe(true);
+  });
+});
+
+/* #1374 (Vikram's must 1): the page loads at most 500 products; the box also lists the server's search. */
+describe('knownPick', () => {
+  const loaded = [{ id: 1, name: 'Toor Dal 1kg', sku: 'TOOR1' }];
+  const pastThePage = { id: 777, name: 'Chana Dal 1kg', sku: 'CHANA1' };
+
+  it('finds the value in the page\'s products', () => {
+    expect(knownPick(loaded, '1', null)).toBe(loaded[0]);
+  });
+
+  it('falls back to the item the box itself picked, when the page doesn\'t have it', () => {
+    expect(knownPick(loaded, '777', pastThePage)).toBe(pastThePage);
+  });
+
+  it('is undefined for an item neither has (a saved line past the page), another pick, or no value', () => {
+    expect(knownPick(loaded, '777', null)).toBeUndefined();
+    expect(knownPick(loaded, '778', pastThePage)).toBeUndefined();
+    expect(knownPick(loaded, '', pastThePage)).toBeUndefined();
+  });
+});
+
+describe('typingDropsPick', () => {
+  const chana = { name: 'Chana Dal 1kg', sku: 'CHANA1' };
+
+  it('drops a pick from the server\'s search, known through the box, when another name is typed over it', () => {
+    const known = knownPick([], '777', { id: 777, ...chana });
+    expect(typingDropsPick('777', 'Moong Dal', known)).toBe(true);
+    expect(typingDropsPick('777', 'chana dal 1kg', known)).toBe(false);
+  });
+
+  it('drops the pick on any key when the line\'s item isn\'t known (edit or duplicate past the page)', () => {
+    expect(typingDropsPick('777', 'M', undefined)).toBe(true);
+    expect(typingDropsPick('777', '', undefined)).toBe(true);
+  });
+
+  it('does nothing with no pick', () => {
+    expect(typingDropsPick('', 'Moong', undefined)).toBe(false);
+    expect(typingDropsPick('', 'Moong', chana)).toBe(false);
   });
 });

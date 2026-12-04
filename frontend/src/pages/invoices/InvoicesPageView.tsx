@@ -101,7 +101,7 @@ import { LineDetailsToggle, MORE_OPTIONS_ID, MoreOptionsToggle, PlaceOfSupplyLin
 import { FieldError, useFormFieldErrors } from '../../hooks/useFormFieldErrors';
 import { matchTypedItem, type TypedItemMatch } from '../../components/typedItemMatch';
 import { runAfterPress, pressInProgress } from './afterPointerRelease';
-import { itemNotice, itemProblem, linePickedWith, nextUnsavedLineId, priceAfterAdd, priceAfterUnpick, recheckTypedLines, sheetPriceFromLine, type TypedItemCheck } from './typedItem';
+import { itemNotice, itemProblem, linePickedWith, lineUnpicked, nextUnsavedLineId, priceAfterAdd, recheckTypedLines, sheetPriceFromLine, type TypedItemCheck } from './typedItem';
 import TypedItemNotice from './components/TypedItemNotice';
 import { createItem, lineDiscountType, type InvoiceFormItem } from './types';
 import { allowDecimalsPayload, canEditProducts } from './allowDecimals';
@@ -808,11 +808,14 @@ export default function InvoicesPage() {
    * The name in the box was typed over the picked item (#1374): the line has no
    * item any more and works like a name that was never picked. A price still
    * equal to the old item's catalogue price goes, so the new name is never
-   * billed at it; a price the person typed stays. Serials belonged to the old item.
+   * billed at it; a price the person typed stays. Serials belonged to the old
+   * item: they wait in `droppedPick` until it comes back, and the line still
+   * counts as started, so a save can't drop it. `previous` is null for a
+   * saved line's item that isn't in the loaded products.
    */
-  function unpickLine(itemId: number, previous: Product) {
+  function unpickLine(itemId: number, previous: Product | null) {
     setItems((current) => current.map((item) => (item.id === itemId
-      ? { ...item, productId: '', unit_price: priceAfterUnpick(item.unit_price, previous.price), serials: [], autoFilled: false }
+      ? { ...lineUnpicked(item, previous?.price), autoFilled: false }
       : item)));
     forgetItemCheck(itemId);
   }
@@ -1124,7 +1127,7 @@ export default function InvoicesPage() {
       itemId = current[emptyIndex].id;
       /* The line keeps its quantity, discount and note. Its price is the sheet's, except on a purchase, where the typed price is the cost and stays. */
       commitItems(current.map((item, index) => (index === emptyIndex
-        ? { ...item, productId: String(product.id), unit_price: priceAfterAdd(item.unit_price, product.price, isSaleLike, Boolean(item.productId)), typedName: '', autoFilled: false }
+        ? { ...item, productId: String(product.id), unit_price: priceAfterAdd(item.unit_price, product.price, isSaleLike, Boolean(item.productId)), typedName: '', autoFilled: false, droppedPick: undefined }
         : item)));
     } else {
       itemId = lineForProduct(product).item.id;
