@@ -5,7 +5,7 @@ import type { Ledger } from '../types/api';
 import { focusLeftCombobox } from './comboboxFocus';
 import ComboboxCreateRow from './ComboboxCreateRow';
 import { createOption, enterAction, filtersOnFocus, reachableRows } from './productComboboxCreate';
-import { blurAction, ledgersContaining, outsideMouseDownAction } from '../utils/typedLedgerMatch';
+import { blurAction, deferredPickStillDue, ledgersContaining, outsideMouseDownAction } from '../utils/typedLedgerMatch';
 
 type LedgerComboboxProps = {
   id: string;
@@ -60,9 +60,16 @@ type LedgerComboboxProps = {
    * without (the focus after a refused save, so the list does not cover the message).
    */
   focusRequest?: { id: number; open: boolean };
+  /**
+   * Opt-in: runs the pick of an exact typed name on blur through this, so the
+   * page can hold it until a mouse press or tap has ended (#1373). The pick can
+   * add a line under the box and move the button being pressed. Without it the
+   * name is picked at once. Putting a picked label back is never held.
+   */
+  deferLeave?: (fn: () => void) => void;
 };
 
-export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, required, disabled, requiredMessage = 'Pick a ledger from the list.', emptyPlaceholder = 'No ledgers available', keepEnabledWhenEmpty, onCreateNew, noun = 'ledger', emptyHint, focusOnce, onOpenChange, onTextChange, onLeaveUnpicked, focusRequest }: LedgerComboboxProps) {
+export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, required, disabled, requiredMessage = 'Pick a ledger from the list.', emptyPlaceholder = 'No ledgers available', keepEnabledWhenEmpty, onCreateNew, noun = 'ledger', emptyHint, focusOnce, onOpenChange, onTextChange, onLeaveUnpicked, focusRequest, deferLeave }: LedgerComboboxProps) {
   const formatLedgerLabel = (ledger: Ledger) => ledger.gst ? `${ledger.name} (${ledger.gst})` : ledger.name;
   const selectedLedger = ledgers.find((l) => String(l.id) === value);
   const [query, setQuery] = useState(selectedLedger ? formatLedgerLabel(selectedLedger) : '');
@@ -79,6 +86,8 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const skipOpenOnFocus = useRef(false);
+  /* What a held pick checks when it runs: the box as it is then, not as it was at the blur. */
+  const latest = useRef<{ query: string; value: string; select: (ledger: Ledger) => void }>({ query, value, select: () => {} });
 
   useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
 
@@ -192,6 +201,8 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
     onChange(String(ledger.id));
   }
 
+  useEffect(() => { latest.current = { query, value, select: handleSelect }; });
+
   // On blur, a typed name that is exactly one ledger's name selects it, also
   // over a picked ledger; other text over a picked ledger goes back to its
   // label. Anything else typed is handed to the page (#1252). Only the page's
@@ -200,8 +211,13 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
     /* A server row picked by hand is not in `ledgers`: a same-named page ledger must not replace it. */
     if (value && !selectedLedger) return;
     const action = blurAction(query, value && selectedLedger ? formatLedgerLabel(selectedLedger) : null, ledgers);
-    if (action.kind === 'select') handleSelect(action.ledger);
-    else if (action.kind === 'restore') {
+    if (action.kind === 'select') {
+      if (!deferLeave) { handleSelect(action.ledger); return; }
+      const at = { query, value };
+      const ledger = action.ledger;
+      /* Picked once the press has ended, and only if the text is the same and nothing was picked meanwhile (#1373). */
+      deferLeave(() => { if (deferredPickStillDue(at, latest.current)) latest.current.select(ledger); });
+    } else if (action.kind === 'restore') {
       clearServerSearch();
       setQuery(formatLedgerLabel(selectedLedger as Ledger));
       setTyped(false);

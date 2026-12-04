@@ -1926,6 +1926,8 @@ export default function InvoicesPage() {
 
   async function handleSubmitInvoice(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    /* Read before any await below: React clears currentTarget once the event is handled. */
+    const form = event.currentTarget;
 
     /* A name typed in the Customer box and not picked (#1252): an exact saved
        name is picked first, and the save runs again once it is. Any other is
@@ -1948,9 +1950,19 @@ export default function InvoicesPage() {
       return;
     }
     if (!selectedLedgerId && customerText.trim() !== '') {
-      const customerMatch = matchTypedLedger(customerText, ledgers);
+      const typedName = customerText.trim();
+      let customerMatch = matchTypedLedger(typedName, ledgers);
+      /* A saved name past the first 500 (#1373): ask the server, so one click saves there too. */
+      if (needsServerLookup(customerMatch, ledgersPartial)) {
+        const found = await lookUpLedgerName(typedName);
+        if (found !== null) customerMatch = matchTypedLedger(typedName, [...found, ...ledgers]);
+        const pickedNow = useInvoiceComposerStore.getState().selectedLedgerId;
+        const pickedThis = customerMatch.kind === 'exact' && pickedNow === String(customerMatch.ledger.id);
+        /* The text changed, or another customer was picked, while the server was asked: that is not what was saved. */
+        if (!pickedThis && (pickedNow || customerTextRef.current.trim() !== typedName)) return;
+      }
       if (customerMatch.kind === 'exact') {
-        pickCustomer(customerMatch.ledger);
+        if (useInvoiceComposerStore.getState().selectedLedgerId !== String(customerMatch.ledger.id)) pickCustomer(customerMatch.ledger);
         window.setTimeout(() => composerFormRef.current?.requestSubmit(), 0);
         return;
       }
@@ -1977,7 +1989,7 @@ export default function InvoicesPage() {
 
     /* The form has noValidate, so one tap checks the fields and the serials
        together and every reason shows at once, with no browser bubble. */
-    const fieldsValid = event.currentTarget.checkValidity();
+    const fieldsValid = form.checkValidity();
     fieldErrors.flush();
     const missingSerials = voucherType === 'sales' || voucherType === 'purchase'
       ? items.filter((item) => isTrackedLine(item) && item.serials.length === 0)
@@ -2526,6 +2538,7 @@ export default function InvoicesPage() {
                   focusRequest={customerFocus}
                   onTextChange={changeCustomerText}
                   onLeaveUnpicked={(text) => runAfterPress('customer', () => void checkTypedCustomer(text, true))}
+                  deferLeave={(fn) => runAfterPress('customer', fn)}
                 />
                 {selectedLedger?.gst ? <p className="field-hint composer-show-phone composer-ledger-gstin">GSTIN {selectedLedger.gst}</p> : null}
                 {fieldErrors.errors['invoice-ledger'] && customerIssue ? (

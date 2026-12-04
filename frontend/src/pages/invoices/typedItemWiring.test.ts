@@ -181,6 +181,68 @@ describe('the customer box waits for a press to end too', () => {
   });
 });
 
+/* #1386 review, must 1: an exact name is picked on blur too, and that pick moved the button under the press. */
+describe('the composer holds the customer box\'s own pick until the press ends', () => {
+  const submit = page.slice(page.indexOf('async function handleSubmitInvoice'));
+
+  it('passes deferLeave to the Customer box through the page gate, with the customer key', () => {
+    expect(page).toContain("deferLeave={(fn) => runAfterPress('customer', fn)}");
+  });
+
+  it('Create invoice picks an exact typed name itself and saves again, so one click saves', () => {
+    const branch = submit.slice(submit.indexOf("if (!selectedLedgerId && customerText.trim() !== '')"), submit.indexOf('checkValidity()'));
+    expect(branch).toContain('pickCustomer(customerMatch.ledger);');
+    expect(branch).toContain('composerFormRef.current?.requestSubmit()');
+  });
+
+  it('a held pick that runs after the click does nothing once Create invoice picked the name', () => {
+    const target = new EventTarget();
+    const queue: Array<() => void> = [];
+    const gate = createPressGate(target, (fn) => queue.push(fn));
+    let picked = '';
+    const atBlur = { query: 'acme', value: '' };
+    const now = { query: 'acme', value: '' };
+    target.dispatchEvent(new Event('mousedown'));
+    gate.run('customer', () => { if (now.query === atBlur.query && now.value === atBlur.value) picked = 'held pick'; });
+    target.dispatchEvent(new Event('mouseup'));
+    /* The click: Create invoice picks the customer. */
+    now.value = '7'; now.query = 'Acme';
+    queue.splice(0).forEach((fn) => fn());
+    expect(picked).toBe('');
+    gate.dispose();
+  });
+
+  it('Tab (no press) runs the held pick at once', () => {
+    const gate = createPressGate(new EventTarget(), () => undefined);
+    let ran = false;
+    gate.run('customer', () => { ran = true; });
+    expect(ran).toBe(true);
+    gate.dispose();
+  });
+});
+
+/* #1386 review (Naina), must 2: more than 500 customers, an exact name past the first page, one click on Create invoice. */
+describe('Create invoice asks the server for a typed name the page may not hold', () => {
+  const submit = page.slice(page.indexOf('async function handleSubmitInvoice'));
+  const branch = submit.slice(submit.indexOf("if (!selectedLedgerId && customerText.trim() !== '')"), submit.indexOf('checkValidity()'));
+
+  it('looks the name up before refusing, then picks it and saves again', () => {
+    expect(branch).toContain('needsServerLookup(customerMatch, ledgersPartial)');
+    expect(branch).toContain('await lookUpLedgerName(typedName)');
+    expect(branch.indexOf('await lookUpLedgerName(typedName)')).toBeLessThan(branch.indexOf('pickCustomer(customerMatch.ledger);'));
+  });
+
+  it('saves nothing if the text changed or another customer was picked while it asked', () => {
+    expect(branch).toContain("if (!pickedThis && (pickedNow || customerTextRef.current.trim() !== typedName)) return;");
+  });
+
+  it('reads the form before any await, since React clears currentTarget after the event', () => {
+    expect(submit.indexOf('const form = event.currentTarget;')).toBeLessThan(submit.indexOf('= await '));
+    expect(submit).toContain('const fieldsValid = form.checkValidity();');
+    expect(submit).not.toContain('event.currentTarget.checkValidity()');
+  });
+});
+
 /* Vikram's review of #1376. */
 describe('a pick the page\'s products don\'t have (must 1)', () => {
   it('the box remembers what it picked and uses it when the page\'s products lack it', () => {

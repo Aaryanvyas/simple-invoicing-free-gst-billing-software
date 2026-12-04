@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blurAction, customerProblem, ledgersContaining, keepPickedLedger, ledgersMayBePartial, matchTypedLedger, needsServerLookup, outsideMouseDownAction, typedOverPicked } from './typedLedgerMatch';
+import { blurAction, customerProblem, deferredPickStillDue, keepPickedLedger, ledgersContaining, ledgersMayBePartial, matchTypedLedger, needsServerLookup, outsideMouseDownAction, typedOverPicked } from './typedLedgerMatch';
 
 /* #1252: a name typed into the Customer box and not picked. */
 const ledgers = [
@@ -235,5 +235,29 @@ describe('typedOverPicked', () => {
     expect(typedOverPicked('1', '', '')).toBe('');
     expect(typedOverPicked('1', '  ', '  ')).toBe('');
     expect(typedOverPicked('', 'Sharma Ji', 'Sharma Ji')).toBe('');
+  });
+});
+
+/* #1373, Vikram's must 1: an exact name picked on blur waits for the press to end. */
+describe('deferredPickStillDue', () => {
+  const atBlur = { query: 'acme traders ', value: '' };
+
+  it('picks when the box is as it was at the blur', () => {
+    expect(deferredPickStillDue(atBlur, { query: 'acme traders ', value: '' })).toBe(true);
+  });
+
+  it('does not pick once the text has changed', () => {
+    expect(deferredPickStillDue(atBlur, { query: 'acme traders 2', value: '' })).toBe(false);
+  });
+
+  it('does not pick once a customer was picked meanwhile (Create invoice picked it, or a row was chosen)', () => {
+    expect(deferredPickStillDue(atBlur, { query: 'Acme Traders', value: '7' })).toBe(false);
+    expect(deferredPickStillDue(atBlur, { query: 'acme traders ', value: '7' })).toBe(false);
+  });
+
+  it('over a picked customer, does not pick once that pick changed or was cleared', () => {
+    const over = { query: 'Bharat Steel', value: '3' };
+    expect(deferredPickStillDue(over, { query: 'Bharat Steel', value: '3' })).toBe(true);
+    expect(deferredPickStillDue(over, { query: 'Bharat Steel', value: '' })).toBe(false);
   });
 });

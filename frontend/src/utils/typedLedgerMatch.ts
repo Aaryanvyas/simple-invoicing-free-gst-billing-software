@@ -117,6 +117,14 @@ export function blurAction<L extends MatchableLedger>(
 }
 
 /**
+ * A pick the box held until a press ended (#1373) still applies: the text in the
+ * box is what it was at the blur, and no ledger was picked (or cleared) since.
+ */
+export function deferredPickStillDue(atBlur: { query: string; value: string }, now: { query: string; value: string }): boolean {
+  return now.query === atBlur.query && now.value === atBlur.value;
+}
+
+/**
  * The document mousedown outside the box runs before the input's blur. While
  * the input still has focus it only closes the list and leaves the text to the
  * blur (blurAction), so the mouse and the keyboard decide the same way (#1252).
