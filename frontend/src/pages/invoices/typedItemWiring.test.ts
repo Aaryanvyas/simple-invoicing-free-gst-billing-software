@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { useInvoiceComposerStore } from '../../store/useInvoiceComposerStore';
+import { createPressGate } from './afterPointerRelease';
 
 /* #1297. The tests run without a DOM, so the wiring between the item box, the
    page and the add-item sheet is read from the source. */
@@ -133,6 +134,50 @@ describe('the "isn\'t saved" hint waits for a press to end', () => {
   it('Create invoice checks the typed names at once, not after a press', () => {
     const submit = page.slice(page.indexOf('async function handleSubmitInvoice'));
     expect(submit).toContain('void checkTypedName(item.id, item.typedName ?? \'\')');
+  });
+});
+
+/* #1373 point 10: the customer box follows the same rule as the item lines. */
+describe('the customer box waits for a press to end too', () => {
+  const customerCheck = page.slice(page.indexOf('async function checkTypedCustomer'), page.indexOf('const customerIssue = customerProblem('));
+
+  it('the box hands its left-with-text check to the page gate, keyed so it never replaces an item line\'s', () => {
+    expect(page).toContain("onLeaveUnpicked={(text) => runAfterPress('customer', () => void checkTypedCustomer(text, true))}");
+    expect(page).not.toContain('onLeaveUnpicked={(text) => void checkTypedCustomer(text)}');
+  });
+
+  it('checks the text again once the press has ended, and says nothing for a changed or picked one', () => {
+    expect(customerCheck).toContain('if (afterPress && !stillTyped()) return;');
+    expect(customerCheck).toContain("customerTextRef.current.trim() === name && !useInvoiceComposerStore.getState().selectedLedgerId");
+  });
+
+  it('a server answer that arrives during a press shows after it, and only if the text is still the same', () => {
+    expect(customerCheck).toContain('if (pressInProgress()) {');
+    expect(customerCheck).toContain("runAfterPress('customer', () => { if (stillTyped()) applyLedgerAnswer(name, found); });");
+  });
+
+  it('Create invoice and Ctrl+S check the typed customer at once, not after a press', () => {
+    const submit = page.slice(page.indexOf('async function handleSubmitInvoice'));
+    expect(submit).toContain('void checkTypedCustomer(customerText);');
+    expect(submit).not.toContain('checkTypedCustomer(customerText, true)');
+  });
+
+  it('the gate holds a customer check during a press, runs it at once for a keyboard move, and keeps item lines apart', () => {
+    const target = new EventTarget();
+    const queue: Array<() => void> = [];
+    const gate = createPressGate(target, (fn) => queue.push(fn));
+    const ran: string[] = [];
+    gate.run('customer', () => ran.push('tab'));
+    expect(ran).toEqual(['tab']);
+    target.dispatchEvent(new Event('mousedown'));
+    gate.run('customer', () => ran.push('customer'));
+    gate.run(7, () => ran.push('item 7'));
+    expect(ran).toEqual(['tab']);
+    target.dispatchEvent(new Event('mouseup'));
+    expect(ran).toEqual(['tab']);
+    queue.splice(0).forEach((fn) => fn());
+    expect(ran).toEqual(['tab', 'customer', 'item 7']);
+    gate.dispose();
   });
 });
 

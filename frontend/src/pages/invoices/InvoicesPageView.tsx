@@ -984,18 +984,32 @@ export default function InvoicesPage() {
    * exact name is picked. With a partly loaded list and no match, the server is
    * asked once first, and nothing is said about the name until it answers.
    */
-  async function checkTypedCustomer(text: string) {
+  async function checkTypedCustomer(text: string, afterPress = false) {
     const name = text.trim();
     if (!name || useInvoiceComposerStore.getState().selectedLedgerId) return;
+    const stillTyped = () => customerTextRef.current.trim() === name && !useInvoiceComposerStore.getState().selectedLedgerId;
+    /* The box was left by a press: it has ended by now, and the text may have changed since (#1373). */
+    if (afterPress && !stillTyped()) return;
     let match = matchTypedLedger(name, ledgers);
     if (needsServerLookup(match, ledgersPartial)) {
       setLedgerLookup({ name, found: null });
       const found = await lookUpLedgerName(name);
-      if (customerTextRef.current.trim() !== name || useInvoiceComposerStore.getState().selectedLedgerId) return;
-      if (found === null) { setLedgerLookup({ name, found: null, failed: true }); return; }
-      setLedgerLookup({ name, found });
-      match = matchTypedLedger(name, [...found, ...ledgers]);
+      if (!stillTyped()) return;
+      /* The answer came while a finger was down: show it once the press ends, as the item lines do (#1373). */
+      if (pressInProgress()) {
+        runAfterPress('customer', () => { if (stillTyped()) applyLedgerAnswer(name, found); });
+        return;
+      }
+      applyLedgerAnswer(name, found);
+      return;
     }
+    if (match.kind === 'exact') pickCustomer(match.ledger);
+  }
+
+  function applyLedgerAnswer(name: string, found: Ledger[] | null) {
+    if (found === null) { setLedgerLookup({ name, found: null, failed: true }); return; }
+    setLedgerLookup({ name, found });
+    const match = matchTypedLedger(name, [...found, ...ledgers]);
     if (match.kind === 'exact') pickCustomer(match.ledger);
   }
 
@@ -2511,7 +2525,7 @@ export default function InvoicesPage() {
                   focusOnce={focusCustomer}
                   focusRequest={customerFocus}
                   onTextChange={changeCustomerText}
-                  onLeaveUnpicked={(text) => void checkTypedCustomer(text)}
+                  onLeaveUnpicked={(text) => runAfterPress('customer', () => void checkTypedCustomer(text, true))}
                 />
                 {selectedLedger?.gst ? <p className="field-hint composer-show-phone composer-ledger-gstin">GSTIN {selectedLedger.gst}</p> : null}
                 {fieldErrors.errors['invoice-ledger'] && customerIssue ? (
