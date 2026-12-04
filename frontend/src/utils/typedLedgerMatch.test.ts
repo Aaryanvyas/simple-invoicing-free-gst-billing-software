@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blurAction, customerProblem, deferredPickStillDue, keepPickedLedger, ledgersContaining, ledgersMayBePartial, matchTypedLedger, needsServerLookup, outsideMouseDownAction, typedOverPicked } from './typedLedgerMatch';
+import { blurAction, customerProblem, deferredPickStillDue, isTypedOverLedger, keepPickedLedger, ledgersContaining, ledgersMayBePartial, matchTypedLedger, needsServerLookup, outsideMouseDownAction } from './typedLedgerMatch';
 
 /* #1252: a name typed into the Customer box and not picked. */
 const ledgers = [
@@ -223,21 +223,6 @@ describe('server lookup on a partial list', () => {
   });
 });
 
-/* #1350 must fix: the blur of a press on Create invoice puts the picked name back before the click. */
-describe('typedOverPicked', () => {
-  it('is the typed text when a customer is picked, from the box or from the note taken at the press', () => {
-    expect(typedOverPicked('1', 'Sharma Ji', '')).toBe('Sharma Ji');
-    expect(typedOverPicked('1', '', ' Sharma Ji ')).toBe('Sharma Ji');
-    expect(typedOverPicked('1', 'Gupta Kir', 'Sharma Ji')).toBe('Gupta Kir');
-  });
-
-  it('is empty when nothing was typed or nobody is picked', () => {
-    expect(typedOverPicked('1', '', '')).toBe('');
-    expect(typedOverPicked('1', '  ', '  ')).toBe('');
-    expect(typedOverPicked('', 'Sharma Ji', 'Sharma Ji')).toBe('');
-  });
-});
-
 /* #1373, Vikram's must 1: an exact name picked on blur waits for the press to end. */
 describe('deferredPickStillDue', () => {
   const atBlur = { query: 'acme traders ', value: '' };
@@ -259,5 +244,41 @@ describe('deferredPickStillDue', () => {
     const over = { query: 'Bharat Steel', value: '3' };
     expect(deferredPickStillDue(over, { query: 'Bharat Steel', value: '3' })).toBe(true);
     expect(deferredPickStillDue(over, { query: 'Bharat Steel', value: '' })).toBe(false);
+  });
+});
+
+/* #1393: typing over a picked customer drops the pick. Agent notes, tests 1 and 3. */
+describe('isTypedOverLedger', () => {
+  const sharma = { id: 1, name: 'Sharma Traders', gst: '07AAACS1234A1ZB' };
+
+  it('is false for the name or the box label, case and extra spaces ignored', () => {
+    expect(isTypedOverLedger('Sharma Traders', sharma)).toBe(false);
+    expect(isTypedOverLedger('  sharma   TRADERS ', sharma)).toBe(false);
+    expect(isTypedOverLedger('Sharma Traders (07AAACS1234A1ZB)', sharma)).toBe(false);
+    expect(isTypedOverLedger('sharma traders (07aaacs1234a1zb)', sharma)).toBe(false);
+  });
+
+  it('is true for another name, a part of the name, and an empty box', () => {
+    expect(isTypedOverLedger('Patel Brothers', sharma)).toBe(true);
+    expect(isTypedOverLedger('Sharma Trader', sharma)).toBe(true);
+    expect(isTypedOverLedger('', sharma)).toBe(true);
+    expect(isTypedOverLedger('   ', sharma)).toBe(true);
+  });
+
+  it('with no GSTIN, only the name counts', () => {
+    expect(isTypedOverLedger('Kumar Stores', { name: 'Kumar Stores', gst: '' })).toBe(false);
+    expect(isTypedOverLedger('Kumar Stores ()', { name: 'Kumar Stores', gst: '' })).toBe(true);
+  });
+});
+
+describe('customerProblem once typing dropped the pick', () => {
+  const page = [{ id: 1, name: 'Sharma Traders', gst: '' }, { id: 2, name: 'Mehta Traders', gst: '' }];
+
+  it('an emptied box asks for a customer', () => {
+    expect(customerProblem('', '', page, undefined, false)).toEqual({ kind: 'customer' });
+  });
+
+  it('a name that is not saved says so', () => {
+    expect(customerProblem('', 'Patel Brothers', page, undefined, false)).toEqual({ kind: 'customer-unsaved', name: 'Patel Brothers' });
   });
 });

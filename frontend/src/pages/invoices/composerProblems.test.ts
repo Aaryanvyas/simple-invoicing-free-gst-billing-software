@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  lookupFailedCustomerMessage,
+  lookupFailedCustomerSentence,
   addCustomerButtonLabel,
   addItemButtonLabel,
   ambiguousCustomerMessage,
@@ -356,5 +358,22 @@ describe('typed customer name', () => {
   it('puts the customer first, before the lines', () => {
     const order = inPageOrder([{ kind: 'price-min', line: 1 }, { kind: 'customer-unsaved', name: 'X' }, { kind: 'product', line: 1 }]);
     expect(order.map((problem) => problem.kind)).toEqual(['customer-unsaved', 'product', 'price-min']);
+  });
+});
+
+/* #1393 point 6: the bar says what the field says when the customer lookup failed. Agent notes, test 5. */
+describe('a failed customer lookup in the bar', () => {
+  it('is the field\'s first sentence, as the other bar lines', () => {
+    expect(composerSubmitReason([{ kind: 'customer-lookup-failed', name: 'Patel Brothers' }])).toBe('Couldn\'t check “Patel Brothers”.');
+    expect(lookupFailedCustomerMessage('Patel Brothers').startsWith(`${lookupFailedCustomerSentence('Patel Brothers')}.`)).toBe(true);
+  });
+
+  it('comes first, with the customer\'s other problems', () => {
+    const order = inPageOrder([{ kind: 'product', line: 1 }, { kind: 'customer-lookup-failed', name: 'X' }]);
+    expect(order.map((problem) => problem.kind)).toEqual(['customer-lookup-failed', 'product']);
+  });
+
+  it('a supplier bill says the same', () => {
+    expect(composerSubmitReason([{ kind: 'customer-lookup-failed', name: 'Patel Brothers' }], 'supplier')).toBe('Couldn\'t check “Patel Brothers”.');
   });
 });

@@ -12,6 +12,8 @@ export type ComposerProblemKind =
   | 'customer-unsaved'
   /** A name typed in the Customer box that is part of several saved customers (#1252). */
   | 'customer-ambiguous'
+  /** The server lookup for a name typed in the Customer box failed (#1393). */
+  | 'customer-lookup-failed'
   | 'product'
   /** A name typed on the line that isn't a saved item (#1297). */
   | 'item-unsaved'
@@ -75,6 +77,7 @@ const FIELD_RANK: Record<ComposerProblemKind, number> = {
   customer: 0,
   'customer-unsaved': 0,
   'customer-ambiguous': 0,
+  'customer-lookup-failed': 0,
   product: 1,
   'item-unsaved': 1,
   'item-ambiguous': 1,
@@ -199,6 +202,11 @@ export function lookupFailedCustomerMessage(name: string): string {
   return `Couldn't check “${shortItemName(name)}”. Check your internet, then pick the customer from the list.`;
 }
 
+/** The bar's line for it: the field's first sentence, with no full stop (#1393). */
+export function lookupFailedCustomerSentence(name: string): string {
+  return `Couldn't check “${shortItemName(name)}”`;
+}
+
 /** The button after it, which opens the add-item sheet with the line's name and price. */
 export function addItemButtonLabel(name: string): string {
   return `Add “${shortItemName(name)}” as a new item`;
@@ -266,6 +274,7 @@ function stripSentence(problem: ComposerProblem, noun: string): string {
     case 'customer': return `Choose a ${noun}`;
     case 'customer-unsaved': return unsavedCustomerMessage(problem.name ?? '').replace(/\.$/, '');
     case 'customer-ambiguous': return ambiguousCustomerMessage(problem.name ?? '', problem.count ?? 2, noun).replace(/\.$/, '');
+    case 'customer-lookup-failed': return lookupFailedCustomerSentence(problem.name ?? '');
     case 'product': return `Pick an item for line ${line}`;
     case 'item-pending': return `Pick an item for line ${line}`;
     case 'item-unsaved': return `“${shortItemName(problem.name ?? '')}” isn't saved yet`;
@@ -292,7 +301,7 @@ function stripSentence(problem: ComposerProblem, noun: string): string {
 /** Customer first, then line by line, each line's fields left to right and its serials last, then the bill discount. */
 export function inPageOrder(problems: ComposerProblem[]): ComposerProblem[] {
   const lineOf = (problem: ComposerProblem) => {
-    if (problem.kind === 'customer' || problem.kind === 'customer-unsaved' || problem.kind === 'customer-ambiguous') return 0;
+    if (problem.kind === 'customer' || problem.kind === 'customer-unsaved' || problem.kind === 'customer-ambiguous' || problem.kind === 'customer-lookup-failed') return 0;
     if (isBillDiscount(problem.kind)) return Number.POSITIVE_INFINITY;
     return problem.line ?? 0;
   };

@@ -5,7 +5,7 @@ import type { Ledger } from '../types/api';
 import { focusLeftCombobox } from './comboboxFocus';
 import ComboboxCreateRow from './ComboboxCreateRow';
 import { createOption, enterAction, filtersOnFocus, reachableRows } from './productComboboxCreate';
-import { blurAction, deferredPickStillDue, ledgersContaining, outsideMouseDownAction } from '../utils/typedLedgerMatch';
+import { blurAction, deferredPickStillDue, isTypedOverLedger, ledgersContaining, outsideMouseDownAction } from '../utils/typedLedgerMatch';
 
 type LedgerComboboxProps = {
   id: string;
@@ -67,9 +67,18 @@ type LedgerComboboxProps = {
    * name is picked at once. Putting a picked label back is never held.
    */
   deferLeave?: (fn: () => void) => void;
+  /**
+   * Opt-in (#1393): called on the first key that makes the text differ from
+   * the picked ledger's name (case and extra spaces ignored), emptying the box
+   * included. The page drops the pick (`value` becomes ''), so the text and the
+   * pick never disagree. Escape puts the ledger back until the box is left;
+   * typing its name back and leaving the box picks it again. Without it, text
+   * typed over a pick goes back to the picked label when the box is left.
+   */
+  onUnpick?: (previous: Ledger | null) => void;
 };
 
-export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, required, disabled, requiredMessage = 'Pick a ledger from the list.', emptyPlaceholder = 'No ledgers available', keepEnabledWhenEmpty, onCreateNew, noun = 'ledger', emptyHint, focusOnce, onOpenChange, onTextChange, onLeaveUnpicked, focusRequest, deferLeave }: LedgerComboboxProps) {
+export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, required, disabled, requiredMessage = 'Pick a ledger from the list.', emptyPlaceholder = 'No ledgers available', keepEnabledWhenEmpty, onCreateNew, noun = 'ledger', emptyHint, focusOnce, onOpenChange, onTextChange, onLeaveUnpicked, focusRequest, deferLeave, onUnpick }: LedgerComboboxProps) {
   const formatLedgerLabel = (ledger: Ledger) => ledger.gst ? `${ledger.name} (${ledger.gst})` : ledger.name;
   const selectedLedger = ledgers.find((l) => String(l.id) === value);
   const [query, setQuery] = useState(selectedLedger ? formatLedgerLabel(selectedLedger) : '');
@@ -86,6 +95,10 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const skipOpenOnFocus = useRef(false);
+  /* The pick dropped by typing (#1393), for Escape and for its name typed back. `ledger` is null when the box didn't know it; `shown` is the text it showed. */
+  const unpickedRef = useRef<{ id: string; ledger: Ledger | null; shown: string } | null>(null);
+  /* The ledger this box picked itself: a server row isn't in `ledgers`. */
+  const pickedRef = useRef<Ledger | null>(null);
   /* What a held pick checks when it runs: the box as it is then, not as it was at the blur. */
   const latest = useRef<{ query: string; value: string; select: (ledger: Ledger) => void }>({ query, value, select: () => {} });
 
@@ -162,6 +175,12 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
 
   function handleInputChange(e: React.ChangeEvent<HTMLInputElement>) {
     const val = e.target.value;
+    const known = selectedLedger ?? (pickedRef.current && String(pickedRef.current.id) === value ? pickedRef.current : undefined);
+    /* A pick the box doesn't know (a saved bill's customer past the page) can't be compared, so any key drops it, as on an item line. */
+    if (onUnpick && value && (!known || isTypedOverLedger(val, known))) {
+      unpickedRef.current = { id: value, ledger: known ?? null, shown: query };
+      onUnpick(known ?? null);
+    }
     setQuery(val);
     setTyped(true);
     setSearching(true);
@@ -191,6 +210,8 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
   }
 
   function handleSelect(ledger: Ledger) {
+    unpickedRef.current = null;
+    pickedRef.current = ledger;
     clearServerSearch();
     setQuery(formatLedgerLabel(ledger));
     setOpen(false);
@@ -208,9 +229,16 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
   // label. Anything else typed is handed to the page (#1252). Only the page's
   // ledgers are matched (see blurAction).
   function handleBlur() {
+    /* Escape undoes an unpick only until the box is left (#1393). */
+    const previous = unpickedRef.current;
+    unpickedRef.current = null;
     /* A server row picked by hand is not in `ledgers`: a same-named page ledger must not replace it. */
     if (value && !selectedLedger) return;
-    const action = blurAction(query, value && selectedLedger ? formatLedgerLabel(selectedLedger) : null, ledgers);
+    /* The dropped customer's name typed back (any case or spacing) picks it again, also when it isn't in `ledgers`. */
+    const typedBack = !value && previous?.ledger && query.trim() && !isTypedOverLedger(query, previous.ledger) ? previous.ledger : null;
+    const action = typedBack
+      ? { kind: 'select' as const, ledger: typedBack }
+      : blurAction(query, value && selectedLedger ? formatLedgerLabel(selectedLedger) : null, ledgers);
     if (action.kind === 'select') {
       if (!deferLeave) { handleSelect(action.ledger); return; }
       const at = { query, value };
@@ -235,7 +263,28 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
     if (filter && !skipOpenOnFocus.current) searchServer(query);
   }
 
+  /** Escape after typing over a pick (#1393): the pick, its label and what goes with it on the page come back. */
+  function undoUnpick(dropped: { id: string; ledger: Ledger | null; shown: string }) {
+    if (dropped.ledger) { handleSelect(dropped.ledger); return; }
+    unpickedRef.current = null;
+    clearServerSearch();
+    setQuery(dropped.shown);
+    setOpen(false);
+    setActiveIndex(-1);
+    setSearching(false);
+    setTyped(false);
+    onTextChange?.('');
+    onChange(dropped.id);
+  }
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Escape' && unpickedRef.current && !value) {
+      e.preventDefault();
+      /* This Escape belongs to the box: a page that closes its form on Escape (credit notes) must not close it too. */
+      e.stopPropagation();
+      undoUnpick(unpickedRef.current);
+      return;
+    }
     if (!open) {
       if (e.key === 'ArrowDown' || e.key === 'Enter') {
         setOpen(true);
@@ -296,6 +345,7 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
   const noMatchLine = searching && query.trim() !== '';
 
   function handleClear() {
+    unpickedRef.current = null;
     clearServerSearch();
     setQuery('');
     setOpen(false);

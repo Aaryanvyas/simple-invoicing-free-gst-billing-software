@@ -297,7 +297,7 @@ describe('serials come back with the same item (must 4)', () => {
 /* #1350 should-fix 2 and 3: the Customer box text and the composer load. */
 describe('customer typed text and the composer load', () => {
   it('clears the typed text and its ref when the picked customer changes from outside', () => {
-    expect(page).toMatch(/useEffect\(\(\) => \{\s*customerTextRef\.current = '';\s*setCustomerText\(''\);\s*\}, \[selectedLedgerId\]\);/);
+    expect(page).toMatch(/useEffect\(\(\) => \{\s*if \(customerUnpickRef\.current\) \{ customerUnpickRef\.current = false; return; \}\s*customerTextRef\.current = '';\s*setCustomerText\(''\);\s*\}, \[selectedLedgerId\]\);/);
   });
 
   it('keeps the picked ledger when the composer load replaces the list', () => {
@@ -310,36 +310,72 @@ describe('customer typed text and the composer load', () => {
   });
 });
 
-/* #1350 must fix (#1252): a press on a save button runs before the Customer box's blur, which puts the
-   picked name back and clears the page's text. The page notes the text at the press and refuses on it. */
+/* #1393: text typed over a picked customer drops the pick as it is typed, so the save
+   checks the text that is shown. This replaces #1350's note taken at the press. */
 describe('Create invoice with text typed over a picked customer', () => {
   const submit = page.slice(page.indexOf('async function handleSubmitInvoice'));
+  const challan = source('../DeliveryChallanFormPage.tsx');
+  const creditNotes = source('../CreditNotesPage.tsx');
+  const ledgerBox = source('../../components/LedgerCombobox.tsx');
 
-  it('notes the Customer box text when the pointer goes down on every save button', () => {
-    expect(page.match(/onPointerDown=\{noteCustomerTextAtPress\} onMouseDown=\{noteCustomerTextAtPress\}/g)).toHaveLength(4);
-    expect(page).toContain('customerTextAtPressRef.current = customerTextRef.current;');
+  it('the composer, the challan and the credit / debit note pages pass onUnpick (test 2)', () => {
+    expect(page).toContain('onUnpick={unpickCustomer}');
+    expect(challan).toContain("onUnpick={() => patch({ ledgerId: '' })}");
+    expect(creditNotes).toContain('onUnpick={unpickLedger}');
   });
 
-  it('reads the note, clears it, and refuses or picks before the fields are checked', () => {
-    const read = submit.indexOf('typedOverPicked(selectedLedgerId, customerText, customerTextAtPressRef.current)');
-    const clear = submit.indexOf("customerTextAtPressRef.current = '';");
-    const refuse = submit.indexOf('setCustomerFocus(');
-    const check = submit.indexOf('checkValidity()');
-    expect(read).toBeGreaterThan(0);
-    expect(clear).toBeGreaterThan(read);
-    expect(refuse).toBeGreaterThan(clear);
-    expect(refuse).toBeLessThan(check);
+  it('the box drops the pick on the key that makes the text differ, and Escape puts it back (test 2)', () => {
+    const change = ledgerBox.slice(ledgerBox.indexOf('function handleInputChange'), ledgerBox.indexOf('function searchServer'));
+    expect(change).toContain('if (onUnpick && value && (!known || isTypedOverLedger(val, known))) {');
+    expect(change.indexOf('onUnpick(known ?? null);')).toBeLessThan(change.indexOf('onTextChange?.(val);'));
+    const undo = ledgerBox.slice(ledgerBox.indexOf('function undoUnpick'), ledgerBox.indexOf('function handleKeyDown'));
+    expect(undo).toContain('if (dropped.ledger) { handleSelect(dropped.ledger); return; }');
+    expect(undo).toContain('onChange(dropped.id);');
+    expect(ledgerBox).toMatch(/function handleSelect\(ledger: Ledger\) \{[^}]*onChange\(String\(ledger\.id\)\);/);
+    expect(ledgerBox).toContain("if (e.key === 'Escape' && unpickedRef.current && !value) {");
+    /* The credit note page closes its form on any Escape: this one is the box's. */
+    const esc = ledgerBox.slice(ledgerBox.indexOf("if (e.key === 'Escape' && unpickedRef.current && !value) {"));
+    expect(esc.indexOf('e.stopPropagation();')).toBeLessThan(esc.indexOf('undoUnpick(unpickedRef.current);'));
   });
 
-  it('asks the server when the page may be partial, as the unpicked path does', () => {
+  it('Escape works only until the box is left', () => {
+    const blur = ledgerBox.slice(ledgerBox.indexOf('function handleBlur()'), ledgerBox.indexOf('function handleFocus()'));
+    expect(blur.indexOf('unpickedRef.current = null;')).toBeLessThan(blur.indexOf('blurAction('));
+  });
+
+  it('the unpick keeps the typed text: the id change does not wipe it (test 6)', () => {
+    const unpick = page.slice(page.indexOf('function unpickCustomer()'), page.indexOf('function changeCustomerText'));
+    expect(unpick).toContain('customerUnpickRef.current = true;');
+    expect(unpick).toContain("setSelectedLedgerId('');");
+  });
+
+  it('an emptied, unpicked box sends no request: the fields are checked and the save stops first (test 4)', () => {
+    expect(ledgerBox).toContain("inputRef.current?.setCustomValidity(required && !value ? requiredMessage : '');");
+    const stop = submit.indexOf('if (!fieldsValid || missingSerials.length > 0 || repeatUntilError) {');
+    expect(stop).toBeGreaterThan(0);
+    for (const call of ['api.post<Invoice>', 'api.put<Invoice>', 'api.post<Payment>']) {
+      expect(submit.indexOf(call)).toBeGreaterThan(stop);
+    }
+  });
+
+  it('the old note taken at the press is gone, so there is one path only', () => {
+    expect(page).not.toContain('noteCustomerTextAtPress');
+    expect(page).not.toContain('customerTextAtPressRef');
+    expect(page).not.toContain('typedOverPicked');
+  });
+
+  it('still asks the server for a typed name when the page may be partial', () => {
     const branch = submit.slice(0, submit.indexOf('checkValidity()'));
     expect(branch).toContain('needsServerLookup(customerMatch, ledgersPartial)');
-    expect(branch).toContain('lookUpLedgerName(typedOver)');
   });
 
-  it('drops a stale note when the press is released elsewhere, cancelled, or the keyboard is used', () => {
-    for (const event of ["'pointerdown'", "'pointerup'", "'pointercancel'", "'keydown'"]) {
-      expect(page).toContain(`document.addEventListener(${event},`);
-    }
+  it('the bar says the lookup failed when the field does (test 5)', () => {
+    expect(page).toContain("? { kind: 'customer-lookup-failed', name: customerIssue.name }");
+  });
+
+  it('the credit note keeps its chosen invoices when Escape or the same name brings the customer back', () => {
+    const change = creditNotes.slice(creditNotes.indexOf('function handleLedgerChange'), creditNotes.indexOf('function handleToggleInvoice'));
+    expect(change).toContain("const back = nextLedgerId !== '' && nextLedgerId === unpickedLedgerRef.current;");
+    expect(change.indexOf('if (back) return;')).toBeLessThan(change.indexOf('setSelectedInvoiceIds([]);'));
   });
 });

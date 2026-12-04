@@ -223,6 +223,7 @@ export default function DeliveryChallanFormPage() {
                     ledgers={ledgers}
                     value={form.ledgerId}
                     onChange={(ledgerId) => patch({ ledgerId, shippingSelection: '', newShippingLabel: '', newShippingAddress: '' })}
+                    onUnpick={() => patch({ ledgerId: '' })}
                     required
                   />
                 </div>
