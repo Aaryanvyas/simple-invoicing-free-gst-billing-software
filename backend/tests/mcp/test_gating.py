@@ -154,4 +154,7 @@ def test_tool_list_stays_inside_a_sane_token_budget(mcp_call, company, writes_on
     # joined the company create and update tools. 151.5k since the monthly repeat
     # (#1225: `repeat` and `repeat_from_invoice_id`) joined invoices_create and
     # invoices_update, about 450 bytes; its three list/skip/stop routes are excluded.
-    assert all_bytes < 151_500, f"full profile grew to {all_bytes} bytes"
+    # 151.7k since sales persons (#1456: `sales_person_id` on invoices_create and
+    # invoices_update, `enable_sales_persons` on the company tools) added about
+    # 170 bytes; the /api/sales-persons routes themselves are excluded.
+    assert all_bytes < 151_700, f"full profile grew to {all_bytes} bytes"

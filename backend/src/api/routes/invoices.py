@@ -67,6 +67,7 @@ from src.services.quotation import (
     lock_invoice_for_status_change,
     require_restorable,
 )
+from src.services.sales_persons import copied_sales_person_id, sales_person_after_edit
 from src.services.serial_service import SerialManager
 from src.services.tcs import copied_tcs_fields
 from src.services.share_documents import (
@@ -823,6 +824,9 @@ def update_invoice(
                 ),
             )
 
+        # Who made the sale (#1456): checked before anything changes, applied below.
+        sales_person_id = sales_person_after_edit(db, invoice, payload)
+
         active_fy = get_active_fy(db, company_id=active_company.id)
 
         # Turn the monthly repeat on or off, or change its day or stop date (#1225).
@@ -913,6 +917,7 @@ def update_invoice(
             previous_gst_lines=previous_gst_lines,
             unserialed=unserialed,
         )
+        invoice.sales_person_id = sales_person_id
         db.commit()
         db.refresh(invoice)
 
@@ -1187,6 +1192,8 @@ def duplicate_invoice(
             discount_type=original.discount_type,
             discount_value=discount_value,
             **copied_tcs_fields(db, original, india_today(), active_company),
+            # Kept if that person is still active; otherwise the copy has none.
+            sales_person_id=copied_sales_person_id(db, original),
             items=[
                 InvoiceItemCreate(
                     product_id=item.product_id,

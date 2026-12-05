@@ -1,0 +1,100 @@
+"""The company's sales persons (#1456): add, rename, deactivate, reactivate.
+
+No delete: a bill keeps its sales person for life. Anyone in the company can
+list them (the bill composer needs the names); only an admin or manager changes
+the list. Every query is scoped to the active company.
+"""
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from src.api.deps import get_active_company, get_current_user, require_company_role
+from src.db.session import get_db
+from src.models.company import CompanyProfile
+from src.models.sales_person import SalesPerson
+from src.models.user import User, UserRole
+from src.schemas.sales_person import SalesPersonCreate, SalesPersonOut, SalesPersonUpdate
+from src.services.sales_persons import find_by_name, find_sales_person, sales_person_query
+
+router = APIRouter()
+editor = require_company_role(UserRole.admin, UserRole.manager)
+
+
+def _duplicate(existing: SalesPerson) -> HTTPException:
+    if existing.is_active:
+        detail = f"{existing.name} is already in your list."
+    else:
+        detail = f"{existing.name} is already in your list, but not active. Make them active again instead."
+    return HTTPException(status_code=409, detail=detail)
+
+
+def _refuse_duplicate(db: Session, company_id: int, name: str, *, keep_id: int | None = None) -> None:
+    existing = find_by_name(db, company_id, name)
+    if existing is not None and existing.id != keep_id:
+        raise _duplicate(existing)
+
+
+def _commit(db: Session, company_id: int, name: str) -> None:
+    """Commit; two saves of the same name at once end in one row and a 409."""
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = find_by_name(db, company_id, name)
+        if existing is None:
+            raise
+        raise _duplicate(existing)
+
+
+@router.get("", response_model=list[SalesPersonOut], include_in_schema=False)
+@router.get("/", response_model=list[SalesPersonOut])
+def list_sales_persons(
+    include_inactive: bool = Query(False),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+    active_company: CompanyProfile = Depends(get_active_company),
+):
+    query = sales_person_query(db, active_company.id)
+    if not include_inactive:
+        query = query.filter(SalesPerson.is_active.is_(True))
+    return query.order_by(func.lower(SalesPerson.name).asc(), SalesPerson.id.asc()).all()
+
+
+@router.post("", response_model=SalesPersonOut, include_in_schema=False)
+@router.post("/", response_model=SalesPersonOut)
+def create_sales_person(
+    payload: SalesPersonCreate,
+    db: Session = Depends(get_db),
+    _: User = Depends(editor),
+    active_company: CompanyProfile = Depends(get_active_company),
+):
+    _refuse_duplicate(db, active_company.id, payload.name)
+    person = SalesPerson(company_id=active_company.id, name=payload.name, is_active=True)
+    db.add(person)
+    _commit(db, active_company.id, payload.name)
+    db.refresh(person)
+    return person
+
+
+@router.put("/{sales_person_id}", response_model=SalesPersonOut)
+def update_sales_person(
+    sales_person_id: int,
+    payload: SalesPersonUpdate,
+    db: Session = Depends(get_db),
+    _: User = Depends(editor),
+    active_company: CompanyProfile = Depends(get_active_company),
+):
+    person = find_sales_person(db, active_company.id, sales_person_id)
+    if person is None:
+        raise HTTPException(status_code=404, detail="Sales person not found")
+
+    if payload.name is not None and payload.name != person.name:
+        _refuse_duplicate(db, active_company.id, payload.name, keep_id=person.id)
+        person.name = payload.name
+    if payload.is_active is not None:
+        person.is_active = payload.is_active
+    _commit(db, active_company.id, person.name)
+    db.refresh(person)
+    return person

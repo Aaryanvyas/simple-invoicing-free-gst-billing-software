@@ -70,6 +70,10 @@ class CompanyProfile(Base):
     # Off by default: TCS (s.394(1)) applies only to sellers of scrap, liquor, minerals,
     # forest produce, motor vehicles and similar goods (#769).
     enable_tcs = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    # Off by default: only a business with sales staff picks who made each sale
+    # (#1456). It only tells the screens to show the feature; turning it off
+    # deletes nothing, and the API still accepts a sales person on a bill.
+    enable_sales_persons = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     # How A4 sales invoices look (#1307): the design, Modern's accent colour (stored
     # by name, mapped to colours on the server) and the logo position. Read live
     # when a PDF is made, like show_sku_on_pdf. NULL = the default in invoice_design.py,

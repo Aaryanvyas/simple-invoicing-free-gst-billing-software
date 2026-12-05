@@ -33,6 +33,10 @@ EXCLUDED_PATH_PREFIXES: tuple[str, ...] = (
     "/api/delivery-challans",
     # Bulk updates require a person to review the changes and confirm stock replacement.
     "/api/products/bulk-update/",
+    # Sales persons (#1456): the list is managed in Settings, UI-only in v1 and kept
+    # out so the tool list stays inside its byte budget. `sales_person_id` is still
+    # a field on invoices_create and invoices_update.
+    "/api/sales-persons",
 )
 
 EXCLUDED_OPERATIONS: frozenset[tuple[str, str]] = frozenset(

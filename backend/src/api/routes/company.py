@@ -120,6 +120,7 @@ def _create_company_profile(db: Session, payload: CompanyProfileUpdate) -> Compa
         show_pay_qr_on_invoice=payload.show_pay_qr_on_invoice,
         show_upi_pay_button=payload.show_upi_pay_button,
         enable_tcs=bool(payload.enable_tcs),
+        enable_sales_persons=bool(payload.enable_sales_persons),
     )
     db.add(profile)
     db.flush()
@@ -236,6 +237,7 @@ def _company_to_out(company: CompanyProfile) -> CompanyProfileOut:
         show_pay_qr_on_invoice=company.show_pay_qr_on_invoice,
         show_upi_pay_button=company.show_upi_pay_button,
         enable_tcs=bool(company.enable_tcs),
+        enable_sales_persons=bool(company.enable_sales_persons),
         terms=[
             CompanyTermOut(
                 id=t.id,
@@ -506,6 +508,8 @@ def upsert_company_profile(
     # Like the eway_* fields: a client that does not know the setting keeps it.
     if payload.enable_tcs is not None:
         profile.enable_tcs = payload.enable_tcs
+    if payload.enable_sales_persons is not None:
+        profile.enable_sales_persons = payload.enable_sales_persons
     db.commit()
     db.refresh(profile)
 

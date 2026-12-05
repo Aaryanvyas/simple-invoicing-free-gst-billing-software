@@ -117,6 +117,9 @@ class CompanyProfileBase(BaseModel):
     # None in a request means "leave it as it is"; responses always carry a bool.
     # Optional rather than defaulted, which keeps it short in the MCP tool schema.
     enable_tcs: bool | None = None
+    # Pick a sales person on sales bills (#1456). Off by default; same rule as
+    # enable_tcs: None in a request keeps what is saved.
+    enable_sales_persons: bool | None = None
 
 
 class CompanyProfileUpdate(CompanyProfileBase):
@@ -159,6 +162,7 @@ class CompanyProfileOut(CompanyProfileBase):
     invoice_text_styles: InvoiceTextStyles = Field(default_factory=InvoiceTextStyles)
     enable_purchase_tds: bool = False
     enable_tcs: bool = False
+    enable_sales_persons: bool = False
     logo_data: str | None = None
     logo_mime_type: str | None = None
     terms: list[CompanyTermOut] = []
