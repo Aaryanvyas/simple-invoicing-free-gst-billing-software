@@ -103,7 +103,6 @@ marketplace_reject_order	POST	/api/marketplace/orders/{order_id}/reject
 marketplace_retry_order_posting	POST	/api/marketplace/orders/{order_id}/retry-posting
 marketplace_rotate_key	POST	/api/marketplace/connection/rotate-key
 marketplace_sync	POST	/api/marketplace/sync
-marketplace_sync_all	POST	/api/marketplace/sync-all
 marketplace_update_connection	PATCH	/api/marketplace/connection
 marketplace_update_listing	PATCH	/api/marketplace/listings/{listing_id}
 payments_create	POST	/api/payments/
@@ -132,14 +131,9 @@ quotations_set_status	POST	/api/quotations/{quotation_id}/status
 quotations_update	PUT	/api/quotations/{quotation_id}
 serials_list	GET	/api/serials/
 serials_scan	GET	/api/serials/scan
-shortcuts_delete	DELETE	/api/shortcuts/{action_key}
-shortcuts_delete_all	DELETE	/api/shortcuts/
-shortcuts_list	GET	/api/shortcuts/
-shortcuts_update	PUT	/api/shortcuts/{action_key}
 tax_ledger_csv	GET	/api/ledgers/tax-ledger/csv
 tax_ledger_get	GET	/api/ledgers/tax-ledger/
 tax_ledger_pdf	GET	/api/ledgers/tax-ledger/pdf
 tax_withholding_list_tax_withholding_sections	GET	/api/tax-withholding-sections
 tds_report	GET	/api/tds/{kind}
-users_list	GET	/api/users/
 whoami	GET	/api/auth/me

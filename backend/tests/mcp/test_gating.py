@@ -158,4 +158,6 @@ def test_tool_list_stays_inside_a_sane_token_budget(mcp_call, company, writes_on
     # invoices_update, `enable_sales_persons` on the company tools) added about
     # 170 bytes; the /api/sales-persons routes themselves are excluded.
     # 144k once the user, SMTP and company-creation tools left the list (about 143.7k).
-    assert all_bytes < 144_000, f"full profile grew to {all_bytes} bytes"
+    # 135k once users_list, the four shortcut tools and marketplace_sync_all left it
+    # too (134,034 bytes measured), about 1k of headroom.
+    assert all_bytes < 135_000, f"full profile grew to {all_bytes} bytes"

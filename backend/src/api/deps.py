@@ -29,6 +29,9 @@ API_KEY_COMPANY_ATTR = "_api_key_company_id"
 # The company an MCP connection was approved for, read from the internal token
 # the MCP dispatcher signs. Held the same way, for this request only.
 CONNECTION_COMPANY_ATTR = "_connection_company_id"
+# Set for a request made with one of those internal tokens, whether or not its
+# connection names a company.
+MCP_CONNECTION_ATTR = "_mcp_connection"
 
 
 def pinned_company_id(user: User) -> int | None:
@@ -135,6 +138,9 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     # now -- not when the access token happens to expire.
     if user.is_active is False or session_revoked(user.sessions_valid_after, payload):
         raise credentials_exception
+    if "src" in payload:
+        # Minted by the MCP dispatcher for one tool call, never by a sign-in.
+        setattr(user, MCP_CONNECTION_ATTR, True)
     connection_company = payload.get("company_id")
     if connection_company is not None:
         try:
@@ -149,6 +155,11 @@ def is_api_key_request(user: User) -> bool:
     return getattr(user, API_KEY_COMPANY_ATTR, None) is not None
 
 
+def is_mcp_request(user: User) -> bool:
+    """Whether this request was made by the MCP dispatcher for an AI assistant connection."""
+    return bool(getattr(user, MCP_CONNECTION_ATTR, False)) or getattr(user, CONNECTION_COMPANY_ATTR, None) is not None
+
+
 def get_session_user(current_user: User = Depends(get_current_user)) -> User:
     """The signed-in person, for account-level actions an `si_` key must not take.
 
@@ -156,10 +167,14 @@ def get_session_user(current_user: User = Depends(get_current_user)) -> User:
     only asks for the user would otherwise act as the key's creator everywhere:
     approve an OAuth grant for another of their companies, switch companies,
     create new ones, manage users, SMTP or API keys. Those need a real session,
-    in single tenant as much as in shared hosting.
+    in single tenant as much as in shared hosting. The same holds for an AI
+    assistant connection: its tool calls stay inside the company it was approved
+    for, and inside the tools it is offered.
     """
     if is_api_key_request(current_user):
         raise HTTPException(status_code=403, detail="API keys cannot be used for this action")
+    if is_mcp_request(current_user):
+        raise HTTPException(status_code=403, detail="AI assistant connections cannot be used for this action")
     return current_user
 
 

@@ -78,6 +78,24 @@ def _as_structured(payload: Any) -> dict[str, Any]:
     return {"value": payload}
 
 
+# A record id is a 64-bit database integer; anything larger is no id at all.
+_MAX_ID = 2**63 - 1
+
+
+def _integer_argument(name: str, value: Any) -> int:
+    """An integer id, also accepted as a string of ASCII digits (some clients send those)."""
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        # Checked by length first: int() of a very long digit string is slow, then refused.
+        if len(value) > len(str(_MAX_ID)):
+            raise ToolArgumentError(f"`{name}` is out of range.")
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ToolArgumentError(f"`{name}` must be an integer.")
+    if not -_MAX_ID <= value <= _MAX_ID:
+        raise ToolArgumentError(f"`{name}` is out of range.")
+    return value
+
+
 def split_arguments(spec: ToolSpec, arguments: dict[str, Any]) -> tuple[dict, dict, Any, int | None, list[str]]:
     """Re-split the flat argument bag into path / query / body / company_id."""
     plan = spec.plan
@@ -109,9 +127,7 @@ def split_arguments(spec: ToolSpec, arguments: dict[str, Any]) -> tuple[dict, di
             body = supplied
 
     if plan.accepts_company and arguments.get("company_id") is not None:
-        company_id = arguments["company_id"]
-        if isinstance(company_id, bool) or not isinstance(company_id, int):
-            raise ToolArgumentError("`company_id` must be an integer.")
+        company_id = _integer_argument("company_id", arguments["company_id"])
 
     return path_values, query, body, company_id, unknown
 
@@ -120,8 +136,7 @@ def _path_value(name: str, value: Any, schema: dict[str, Any]) -> str:
     """One path argument, checked against its schema and encoded as one segment."""
     expected = schema.get("type")
     if expected == "integer":
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ToolArgumentError(f"`{name}` must be an integer.")
+        value = _integer_argument(name, value)
     elif expected == "string":
         if (
             not isinstance(value, str)
