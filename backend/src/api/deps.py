@@ -26,6 +26,21 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 # writing active_company_id here instead would leave the user's real selection
 # dirty in the session, and the next commit in the request would save it.
 API_KEY_COMPANY_ATTR = "_api_key_company_id"
+# The company an MCP connection was approved for, read from the internal token
+# the MCP dispatcher signs. Held the same way, for this request only.
+CONNECTION_COMPANY_ATTR = "_connection_company_id"
+
+
+def pinned_company_id(user: User) -> int | None:
+    """The one company this request may act on, if it is pinned to one.
+
+    An `si_` key is pinned to the company it was issued for, and an MCP tool call
+    to the company its connection was approved for.
+    """
+    key_company = getattr(user, API_KEY_COMPANY_ATTR, None)
+    if key_company is not None:
+        return key_company
+    return getattr(user, CONNECTION_COMPANY_ATTR, None)
 
 
 def _authenticate_api_key(token: str, db: Session) -> User | None:
@@ -120,6 +135,12 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     # now -- not when the access token happens to expire.
     if user.is_active is False or session_revoked(user.sessions_valid_after, payload):
         raise credentials_exception
+    connection_company = payload.get("company_id")
+    if connection_company is not None:
+        try:
+            setattr(user, CONNECTION_COMPANY_ATTR, int(connection_company))
+        except (TypeError, ValueError):
+            raise credentials_exception
     return user
 
 
@@ -206,13 +227,16 @@ def _resolve_active_company(
     # silently change which company the human sees in the web UI on their next page load.
     ephemeral = request is not None and "X-MCP-Tool" in request.headers
 
-    # An `si_` API key is pinned to the company it was issued for. It never
-    # changes the creator's own selection, and it cannot be pointed elsewhere.
-    api_key_company_id = getattr(current_user, API_KEY_COMPANY_ATTR, None)
-    if api_key_company_id is not None:
-        if requested_company_id is not None and requested_company_id != api_key_company_id:
+    # An `si_` API key, or an MCP connection, is pinned to the company it was
+    # issued for. It never changes the user's own selection, and it cannot be
+    # pointed elsewhere.
+    pinned_id = pinned_company_id(current_user)
+    if pinned_id is not None:
+        if requested_company_id is not None and requested_company_id != pinned_id:
             raise _company_forbidden()
-        company = db.query(CompanyProfile).filter(CompanyProfile.id == api_key_company_id).first()
+        if not can_access_company(db, current_user, pinned_id):
+            raise _company_forbidden()
+        company = db.query(CompanyProfile).filter(CompanyProfile.id == pinned_id).first()
         if company is None:
             raise HTTPException(status_code=404, detail="Company not found")
         return company
