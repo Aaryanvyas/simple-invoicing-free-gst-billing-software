@@ -122,8 +122,7 @@ CLASSIC_CSS = """
   .lines .sub { display: block; font-size: 8px; line-height: 1.35; margin-top: 1px; }
   .lines .sub.desc { font-style: italic; }
   .sn { white-space: nowrap; }
-  .lines tr.sum td { padding: 2px 5px; }
-  .lines tr.sum td { border-top: 1px solid #000000; }
+  .lines tr.sum td { padding: 2px 5px; border-top: 1px solid #000000; }
   .lines tr.grand td { border-top: 1px solid #000000; font-size: 11px; font-weight: 700; padding: 4px 5px; }
   .lines .tax-lab { text-align: right; font-style: italic; font-weight: 700; }
   .lines .tot-lab { text-align: right; font-weight: 700; }
@@ -274,7 +273,11 @@ def build_classic_invoice_html(
         meta_rows.append(
             f'<tr><td class="m" colspan="2"><span class="k">Delivery Note / Challan No.</span><span class="v">{_e(challan)}</span></td></tr>'
         )
-    meta_rows[-1] = meta_rows[-1].replace("<tr>", '<tr class="last">', 1)
+    # The last two-cell row drops its bottom line so the middle line runs on through the filler.
+    # The full-width challan row keeps its own: it closes the box above the filler, whose middle
+    # line would otherwise start in blank space under it.
+    if not challan:
+        meta_rows[-1] = meta_rows[-1].replace("<tr>", '<tr class="last">', 1)
     # One more, empty row soaks up whatever height the parties cell has beyond the details.
     meta_rows.append('<tr class="fill"><td class="m odd"></td><td class="m"></td></tr>')
     first_meta_row = meta_rows[0].removeprefix("<tr>").removesuffix("</tr>")

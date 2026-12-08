@@ -466,8 +466,15 @@ def _boxes(document, type_name, cls):
                 yield box
 
 
-def _classic_layout(due=True, round_off=True, interstate=False):
+def _classic_layout(due=True, round_off=True, interstate=False, challan=False, short_parties=False):
     invoice, products, serials = _sample(interstate=interstate)
+    if challan:
+        invoice.source_challan = DeliveryChallan(challan_number="DC-2026-031", challan_date=datetime(2026, 12, 1))
+    if short_parties:
+        # Fewer lines on the left than on the right: the details are the taller column.
+        invoice.company_address = invoice.company_additional_info = None
+        invoice.company_phone = invoice.company_email = invoice.company_website = None
+        invoice.ledger_address = invoice.ledger_phone = invoice.shipping_address = None
     if not due:
         invoice.due_date = None
     if round_off:
@@ -493,6 +500,26 @@ def test_classic_details_box_runs_down_to_the_items_table(due, interstate):
     assert max(c.position_y + c.border_height() for c in middle) == pytest.approx(bottom, abs=0.5)
     assert min(c.border_right_width for c in middle) > 0  # the middle line on every row, filler included
     assert max(c.position_y + c.border_height() for c in cells) == pytest.approx(bottom, abs=0.5)
+
+
+@pytest.mark.parametrize("interstate", [False, True], ids=["cgst-sgst", "igst"])
+@pytest.mark.parametrize("short_parties", [False, True], ids=["parties-taller", "details-taller"])
+def test_classic_challan_row_closes_the_details_box(short_parties, interstate):
+    document = _classic_layout(challan=True, short_parties=short_parties, interstate=interstate)
+    (parties,) = list(_boxes(document, "TableCellBox", "parties"))
+    bottom = parties.position_y + parties.border_height()
+    cells = list(_boxes(document, "TableCellBox", "m"))
+    (challan,) = [c for c in cells if c.element.get("colspan") == "2"]
+    # The full-width challan row keeps its bottom line, so the middle line of the filler
+    # under it never starts in blank space (the filler is a row of the same table).
+    assert challan.border_bottom_width > 0
+    rows = [c for c in cells if c is not challan]
+    below = [c for c in rows if c.position_y >= challan.position_y + challan.border_height() - 0.5]
+    for cell in below:
+        assert cell.border_top_width > 0 or cell.border_height() < 1
+    assert max(c.position_y + c.border_height() for c in cells) == pytest.approx(bottom, abs=0.5)
+    if not short_parties:
+        assert below, "expected a filler row under the challan"
 
 
 @pytest.mark.parametrize("interstate", [False, True], ids=["cgst-sgst", "igst"])
