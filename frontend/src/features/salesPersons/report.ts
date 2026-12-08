@@ -111,6 +111,48 @@ export async function fetchPersonBills(
   return res.data;
 }
 
+// ── Export CSV (#1551) ───────────────────────────────────────────────────────
+
+/** What is on screen: the all-persons summary, or one person's bills (also No sales person). */
+export function salesReportCsvPath(person: PersonFilter): string {
+  return person === 'all' ? '/sales-persons/summary/export' : `/sales-persons/${person}/invoices/export`;
+}
+
+/** The server's file name from `Content-Disposition`, or the fallback. */
+export function filenameFromDisposition(disposition: string | null | undefined, fallback: string): string {
+  return /filename="?([^";]+)"?/i.exec(disposition ?? '')?.[1] ?? fallback;
+}
+
+/** On the one-person view an empty list has nothing to export; the summary always has rows. */
+export function exportsDisabled(person: PersonFilter, bills: PersonBills | undefined): boolean {
+  return person !== 'all' && (bills?.total ?? 0) === 0;
+}
+
+export const CSV_DOWNLOAD_ERROR = 'Couldn’t download the CSV. Try again.';
+
+/** Every page, the same dates, chip and order as the screen, made by the server. */
+export async function downloadSalesReportCsv(person: PersonFilter, range: DateRange, status: BillStatusFilter): Promise<void> {
+  const response = await api.get(salesReportCsvPath(person), {
+    params: { date_from: range.fromDate, date_to: range.toDate, status },
+    responseType: 'blob',
+  });
+  const filename = filenameFromDisposition(
+    String(response.headers?.['content-disposition'] ?? ''),
+    `sales_by_person_${range.fromDate}_${range.toDate}.csv`,
+  );
+  const url = window.URL.createObjectURL(response.data as Blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    window.URL.revokeObjectURL(url);
+  }
+}
+
 // ── Dates ────────────────────────────────────────────────────────────────────
 
 const PRESET_KEYS = ['month', 'last-month', 'quarter', 'fy'] as const;

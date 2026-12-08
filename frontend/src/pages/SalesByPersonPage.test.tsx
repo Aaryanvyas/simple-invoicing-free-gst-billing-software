@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import SalesByPersonPage, { BillStatusChips, PersonBillsList, SalesSummaryTable } from './SalesByPersonPage';
+import SalesByPersonPage, { BillStatusChips, PersonBillsList, ReportActions, SalesSummaryTable } from './SalesByPersonPage';
 import type { PersonBill, SalesSummaryRow } from '../features/salesPersons/report';
 
 vi.mock('../store/useAuthStore', () => ({
@@ -169,5 +169,37 @@ describe('All / Paid / Unpaid chips', () => {
 
   it('are hidden while From is after To', () => {
     expect(page('?from=2026-12-07&to=2026-12-01&status=paid')).not.toContain('aria-label="Show bills"');
+  });
+});
+
+describe('Export CSV button (#1551)', () => {
+  const actions = (downloading: 'csv' | null, disabled = false) =>
+    renderToStaticMarkup(<ReportActions downloading={downloading} disabled={disabled} onExportCsv={() => {}} />);
+
+  it('is a small ghost button with the spreadsheet icon, in the actions box', () => {
+    const html = actions(null);
+    expect(html).toContain('<div class="sales-person-report__actions">');
+    expect(html).toContain('class="button button--ghost button--small"');
+    expect(html).toContain('lucide-file-spreadsheet');
+    expect(texts(html, 'button')).toEqual(['Export CSV']);
+    expect(html).not.toContain('disabled');
+  });
+
+  it('says Downloading… and is off while busy', () => {
+    const html = actions('csv');
+    expect(texts(html, 'button')).toEqual(['Downloading…']);
+    expect(html).toContain('disabled=""');
+    expect(html).toContain('aria-busy="true"');
+  });
+
+  it('is off when there is nothing to export', () => {
+    expect(actions(null, true)).toContain('disabled=""');
+  });
+
+  it('sits in the result panel after the chips, and is off until the report has loaded', () => {
+    const html = page('?from=2026-12-01&to=2026-12-07&person=4&status=unpaid');
+    expect(html.indexOf('aria-label="Show bills"')).toBeLessThan(html.indexOf('sales-person-report__actions'));
+    expect(html).toMatch(/<button type="button" class="button button--ghost button--small" disabled="">.*Export CSV<\/button>/);
+    expect(html).not.toContain('Export PDF');
   });
 });

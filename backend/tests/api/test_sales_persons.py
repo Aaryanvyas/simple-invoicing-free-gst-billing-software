@@ -954,3 +954,126 @@ def test_bill_number_key_reads_numbers_as_numbers():
 
     numbers = ["INV-2026-10", "inv-2026-009", "INV-2026-9A", None, "INV-2026-1", "B/2026/2"]
     assert sorted(numbers, key=bill_number_key) == [None, "B/2026/2", "INV-2026-1", "inv-2026-009", "INV-2026-9A", "INV-2026-10"]
+
+
+# ── Export CSV (#1551) ───────────────────────────────────────────────────────
+
+
+import csv as _csv  # noqa: E402
+import io as _io  # noqa: E402
+
+
+def _download(response):
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/csv")
+    assert response.content.startswith(b"\xef\xbb\xbf")  # the BOM Excel needs for ₹ and Indian names
+    return list(_csv.reader(_io.StringIO(response.content.decode("utf-8-sig"))))
+
+
+def _filename(response) -> str:
+    return response.headers["content-disposition"].split('filename="')[1].rstrip('"')
+
+
+def test_summary_csv_has_the_screens_rows_and_totals(client, mixed_bills):
+    ravi = mixed_bills["ravi"]["id"]
+    _ok(client.put(f"/api/sales-persons/{mixed_bills['sita']['id']}", json={"is_active": False}))
+    params = {"date_from": "2026-03-01", "date_to": "2026-03-31", "status": "unpaid"}
+    response = client.get("/api/sales-persons/summary/export", params=params)
+    header, *rows = _download(response)
+
+    assert header == ["Sales person", "Bills", "Billed", "Credit notes", "Received", "TDS", "Still due"]
+    # Active, removed, then no sales person, then Total: the page's order.
+    assert [row[0] for row in rows] == ["Farah", "Ravi", "Sita (removed)", "No sales person", "Total"]
+    assert rows[1] == ["Ravi", "2", "1500.00", "0.00", "100.00", "0.00", "1400.00"]
+    assert rows[2] == ["Sita (removed)", "0", "0.00", "0.00", "0.00", "0.00", "0.00"]
+    screen = _summary(client, **params)
+    assert rows[-1] == ["Total", str(screen["totals"]["bills"]), *(f"{screen['totals'][k]:.2f}" for k in ("billed", "credit_notes", "received", "tds", "balance"))]
+    assert _row(screen, ravi)["balance"] == 1400.0
+    assert _filename(response) == "sales_by_person_2026-03-01_2026-03-31_unpaid.csv"
+
+
+def test_bills_csv_is_every_page_oldest_first_with_the_screens_totals(client, mixed_bills):
+    ravi = mixed_bills["ravi"]
+    response = client.get(f"/api/sales-persons/{ravi['id']}/invoices/export", params={"date_from": "2026-03-01", "date_to": "2026-03-31"})
+    header, *rows = _download(response)
+
+    assert header == ["Bill number", "Date", "Customer", "Amount", "Credit notes", "Received", "TDS", "Still due", "Status"]
+    bills, total = rows[:-1], rows[-1]
+    assert [row[0] for row in bills] == [mixed_bills[key]["invoice_number"] for key in ("unpaid", "part", "cash", "credited")]
+    assert bills[0] == [mixed_bills["unpaid"]["invoice_number"], "2026-03-10", "Counter Customer", "1000.00", "0.00", "0.00", "0.00", "1000.00", "Unpaid"]
+    assert [row[8] for row in bills] == ["Unpaid", "Part paid", "Paid", "Paid"]
+    assert bills[3][4] == "200.00"  # the credit note
+    screen = _listed(client, ravi["id"], date_from="2026-03-01", date_to="2026-03-31", page_size=1)["totals"]
+    assert total == ["Total · 4 bills", "", "", *(f"{screen[k]:.2f}" for k in ("billed", "credit_notes", "received", "tds", "balance")), ""]
+    assert _filename(response) == "sales_report_ravi_2026-03-01_2026-03-31.csv"
+
+
+def test_bills_csv_follows_the_filter_and_lists_more_than_one_page(client, plain_parts):
+    ravi = _person(client, "Ravi")
+    for index in range(55):
+        _sale(client, plain_parts, 10, f"2026-03-{1 + index % 28:02d}", ravi["id"])
+    rows = _download(client.get(f"/api/sales-persons/{ravi['id']}/invoices/export"))
+    assert len(rows) == 1 + 55 + 1
+    assert [row[1] for row in rows[1:-1]] == sorted(row[1] for row in rows[1:-1])
+    paid = _download(client.get(f"/api/sales-persons/{ravi['id']}/invoices/export", params={"status": "paid"}))
+    assert paid[1:] == [["Total · 0 bills", "", "", "0.00", "0.00", "0.00", "0.00", "0.00", ""]]
+
+
+def test_no_sales_person_csv(client, mixed_bills):
+    response = client.get("/api/sales-persons/none/invoices/export", params={"status": "unpaid", "date_from": "2026-03-01", "date_to": "2026-03-31"})
+    _, bill, total = _download(response)
+    assert bill[0] == mixed_bills["loose"]["invoice_number"] and bill[8] == "Part paid"
+    assert total[0] == "Total · 1 bill"
+    assert _filename(response) == "sales_report_no_sales_person_2026-03-01_2026-03-31_unpaid.csv"
+
+
+def test_a_name_starting_with_a_formula_character_is_not_run(client, db_session, plain_parts):
+    ledger, _ = plain_parts
+    sneaky = _person(client, "=HYPERLINK(\"x\")")
+    bill = _sale(client, plain_parts, 100, "2026-03-10", sneaky["id"])
+    row = db_session.get(Invoice, bill["id"])
+    row.ledger_name = "@SUM(A1)"
+    row.invoice_number = "-1"
+    db_session.commit()
+
+    summary = _download(client.get("/api/sales-persons/summary/export"))
+    assert summary[1][0] == "'=HYPERLINK(\"x\")"
+    _, line, _ = _download(client.get(f"/api/sales-persons/{sneaky['id']}/invoices/export"))
+    assert (line[0], line[2]) == ("'-1", "'@SUM(A1)")
+
+
+def test_indian_language_names_survive_and_the_file_name_stays_ascii(client, plain_parts):
+    ravi = _person(client, "रवि कुमार")
+    _sale(client, plain_parts, 100, "2026-03-10", ravi["id"])
+    summary = _download(client.get("/api/sales-persons/summary/export"))
+    assert summary[1][0] == "रवि कुमार"
+    response = client.get(f"/api/sales-persons/{ravi['id']}/invoices/export", params={"date_from": "2026-03-01", "date_to": "2026-03-31"})
+    assert _filename(response) == "sales_report_sales_person_2026-03-01_2026-03-31.csv"
+
+
+def test_csv_refuses_what_the_report_refuses(client, company):
+    assert client.get("/api/sales-persons/99999/invoices/export").status_code == 404
+    assert client.get("/api/sales-persons/summary/export", params={"status": "part"}).status_code == 422
+    assert client.get("/api/sales-persons/none/invoices/export", params={"date_from": "2026-03-12", "date_to": "2026-03-11"}).status_code == 400
+
+
+@pytest.mark.parametrize("role", [UserRole.admin, UserRole.manager, UserRole.staff])
+def test_anyone_who_can_see_the_report_can_download_it(client, db_session, two_shops, act_as, role):
+    alice, bob, alpha, beta, parts, alices_person, bobs_person = two_shops
+    add_membership(db_session, bob, db_session.get(CompanyProfile, alpha), role)
+    db_session.commit()
+    act_as(bob)
+    headers = iso._headers(alpha)
+    assert client.get("/api/sales-persons/summary", headers=headers).status_code == 200
+    assert client.get("/api/sales-persons/summary/export", headers=headers).status_code == 200
+    assert client.get(f"/api/sales-persons/{alices_person['id']}/invoices/export", headers=headers).status_code == 200
+    assert client.get("/api/sales-persons/none/invoices/export", headers=headers).status_code == 200
+
+
+def test_another_companys_report_cannot_be_downloaded(client, two_shops, act_as):
+    alice, bob, alpha, beta, parts, alices_person, bobs_person = two_shops
+    act_as(bob)
+    assert client.get(f"/api/sales-persons/{alices_person['id']}/invoices/export", headers=iso._headers(beta)).status_code == 404
+    assert client.get("/api/sales-persons/summary/export", headers=iso._headers(alpha)).status_code in (403, 404)
+    names = [row[0] for row in _download(client.get("/api/sales-persons/summary/export", headers=iso._headers(beta)))]
+    assert names == ["Sales person", "Bobs Seller", "No sales person", "Total"]

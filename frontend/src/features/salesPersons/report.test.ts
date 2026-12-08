@@ -6,6 +6,8 @@ import {
   buildSalesReportParams,
   canRecordPayments,
   defaultSalesRange,
+  exportsDisabled,
+  filenameFromDisposition,
   financialYearOf,
   isReversedRange,
   noBillsMessage,
@@ -15,6 +17,7 @@ import {
   paymentStatusChip,
   rangeLabel,
   salesPersonFilterOptions,
+  salesReportCsvPath,
   salesReportPresets,
   salesReportQueryKeys,
   showPaymentReceived,
@@ -177,5 +180,28 @@ describe('Payment received', () => {
     expect(showPaymentReceived(unpaid, false)).toBe(false);
     expect([canRecordPayments('admin'), canRecordPayments('manager'), canRecordPayments('staff')]).toEqual([true, true, true]);
     expect(canRecordPayments(null)).toBe(false);
+  });
+});
+
+describe('Export CSV (#1551)', () => {
+  it('downloads what is on screen', () => {
+    expect(salesReportCsvPath('all')).toBe('/sales-persons/summary/export');
+    expect(salesReportCsvPath(4)).toBe('/sales-persons/4/invoices/export');
+    expect(salesReportCsvPath('none')).toBe('/sales-persons/none/invoices/export');
+  });
+
+  it('takes the server’s file name', () => {
+    expect(filenameFromDisposition('attachment; filename="sales_report_ravi_2026-12-01_2026-12-07_unpaid.csv"', 'x.csv'))
+      .toBe('sales_report_ravi_2026-12-01_2026-12-07_unpaid.csv');
+    expect(filenameFromDisposition('', 'fallback.csv')).toBe('fallback.csv');
+    expect(filenameFromDisposition(undefined, 'fallback.csv')).toBe('fallback.csv');
+  });
+
+  it('is off for one person with no bills, never for the summary', () => {
+    const empty = { sales_person_id: 1, name: 'Ravi', is_active: true, items: [], total: 0, page: 1, page_size: 50, total_pages: 1, totals: zero };
+    expect(exportsDisabled(1, empty)).toBe(true);
+    expect(exportsDisabled('none', empty)).toBe(true);
+    expect(exportsDisabled(1, { ...empty, total: 3 })).toBe(false);
+    expect(exportsDisabled('all', undefined)).toBe(false);
   });
 });
