@@ -954,3 +954,28 @@ def test_bill_number_key_reads_numbers_as_numbers():
 
     numbers = ["INV-2026-10", "inv-2026-009", "INV-2026-9A", None, "INV-2026-1", "B/2026/2"]
     assert sorted(numbers, key=bill_number_key) == [None, "B/2026/2", "INV-2026-1", "inv-2026-009", "INV-2026-9A", "INV-2026-10"]
+
+
+def test_bills_settled_by_tds_or_over_paid_are_paid_not_unpaid(client, db_session, plain_parts):
+    sections = add_sections(db_session)
+    set_company_pan(client, db_session, "AAACM1234M")
+    customer = create_tds_ledger(client, "Acme Clients Pvt Ltd", pan="AAACA1234A", party_type="company")
+    ravi = _person(client, "Ravi")
+    by_tds = _sale(client, plain_parts, 1000, "2026-05-10", ravi["id"], ledger=customer)
+    over_paid = _sale(client, plain_parts, 300, "2026-05-11", ravi["id"])
+    still_due = _sale(client, plain_parts, 500, "2026-05-12", ravi["id"])
+    response = post_voucher(client, customer, 900, [
+        {"invoice_id": by_tds["id"], "allocated_amount": 900, "tds_amount": 100, "tds_section_id": sections["prof"].id},
+    ], "2026-05-20T10:00:00")
+    assert response.status_code == 200, response.text
+    # Paid in full, then a credit note on top: more settled than billed.
+    _receipt(client, plain_parts[0], [{"invoice_id": over_paid["id"], "allocated_amount": 300}])
+    _discount_note(client, over_paid, 50)
+
+    paid = _listed(client, ravi["id"], status="paid")
+    assert [row["invoice_id"] for row in paid["items"]] == [by_tds["id"], over_paid["id"]]
+    assert [row["balance"] for row in paid["items"]] == [0.0, 0.0]
+    assert (paid["items"][0]["tds"], paid["items"][1]["credit_notes"]) == (100.0, 50.0)
+    unpaid = _listed(client, ravi["id"], status="unpaid")
+    assert [row["invoice_id"] for row in unpaid["items"]] == [still_due["id"]]
+    assert (_row(_summary(client, status="paid"), ravi["id"])["bills"], _row(_summary(client, status="unpaid"), ravi["id"])["bills"]) == (2, 1)

@@ -131,9 +131,13 @@ describe('words', () => {
     expect(billsTitle(1, persons, 'paid')).toBe('Ravi’s paid bills');
     expect(billsTitle(1, persons, 'all')).toBe('Ravi’s bills');
     expect(billsTitle('none', persons, 'unpaid')).toBe('Unpaid bills with no sales person');
-    expect(noBillsMessage(1, persons, dec, 'unpaid')).toBe('No unpaid bills for Ravi between 1 Dec and 7 Dec.');
-    expect(noBillsMessage(1, persons, dec, 'paid')).toBe('No paid bills for Ravi between 1 Dec and 7 Dec.');
-    expect(noBillsMessage('none', persons, dec, 'paid')).toBe('No paid bills with no sales person between 1 Dec and 7 Dec.');
+    // Under a chip: Naina's sentence, both dates with the year.
+    expect(noBillsMessage(1, persons, dec, 'unpaid')).toBe('No unpaid bills for Ravi between 1 Dec 2026 and 7 Dec 2026.');
+    expect(noBillsMessage(1, persons, dec, 'paid')).toBe('No paid bills for Ravi between 1 Dec 2026 and 7 Dec 2026.');
+    expect(noBillsMessage('none', persons, dec, 'paid')).toBe('No paid bills with no sales person between 1 Dec 2026 and 7 Dec 2026.');
+    expect(noBillsMessage(1, persons, { fromDate: '2025-12-01', toDate: '2026-01-07' }, 'unpaid'))
+      .toBe('No unpaid bills for Ravi between 1 Dec 2025 and 7 Jan 2026.');
+    // All keeps today's sentence.
     expect(noBillsMessage(1, persons, dec, 'all')).toBe('No bills for Ravi between 1 Dec and 7 Dec.');
   });
 
