@@ -188,6 +188,11 @@ export function rangeLabel(range: DateRange): string {
   return `${dayMonth(range.fromDate)} ${range.fromDate.slice(0, 4)} – ${dayMonth(range.toDate)} ${range.toDate.slice(0, 4)}`;
 }
 
+/** `1 Dec 2026 and 7 Dec 2026`: always with the years (Naina's empty message under a chip, #1551). */
+export function fullBetweenLabel(range: DateRange): string {
+  return `${dayMonth(range.fromDate)} ${range.fromDate.slice(0, 4)} and ${dayMonth(range.toDate)} ${range.toDate.slice(0, 4)}`;
+}
+
 /** `1 Nov and 30 Nov`, with the years only when they differ. */
 export function betweenLabel(range: DateRange): string {
   const sameYear = range.fromDate.slice(0, 4) === range.toDate.slice(0, 4);
@@ -308,7 +313,10 @@ export function billsTitle(person: PersonFilter, persons: ReportSalesPerson[], s
   return `${personName(person, persons)}’s ${kind}`;
 }
 
-/** `No bills for Ravi between 1 Nov and 30 Nov.`, or `No unpaid bills for Ravi …` under a filter. */
+/**
+ * `No bills for Ravi between 1 Nov and 30 Nov.`, or under a chip, with the years:
+ * `No unpaid bills for Ravi between 1 Dec 2026 and 7 Dec 2026.`
+ */
 export function noBillsMessage(
   person: PersonFilter,
   persons: ReportSalesPerson[],
@@ -317,7 +325,7 @@ export function noBillsMessage(
 ): string {
   if (status !== 'all') {
     const who = person === 'none' ? 'with no sales person' : `for ${personLabel(person, persons)}`;
-    return `No ${status} bills ${who} between ${betweenLabel(range)}.`;
+    return `No ${status} bills ${who} between ${fullBetweenLabel(range)}.`;
   }
   if (person === 'none') return `Every bill between ${betweenLabel(range)} has a sales person.`;
   return `No bills for ${personLabel(person, persons)} between ${betweenLabel(range)}.`;

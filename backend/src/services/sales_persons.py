@@ -215,17 +215,17 @@ def summary_rows(
     return rows, totals_for(invoices, summaries)
 
 
-def person_bill_rows(
+def _matching_bills(
     db: Session,
     company_id: int,
     person: SalesPerson | None,
     date_from: date | None,
     date_to: date | None,
-    status: BillStatusFilter = "all",
-) -> tuple[list[dict], dict]:
-    """Every bill of the person that matches ``status``, oldest first, and their totals.
+    status: BillStatusFilter,
+) -> tuple[list[Invoice], dict[int, InvoicePaymentSummary]]:
+    """The person's bills that match ``status``, oldest first, with their payment summaries.
 
-    ``person`` None lists the bills with no sales person (#1484): the summary's
+    ``person`` None is the bills with no sales person (#1484): the summary's
     no-sales-person row, so its "See bills" shows exactly the bills it counts.
     The status filter and the order work on each bill's payment summary, so both
     happen here in Python, before the totals and any paging.
@@ -241,24 +241,36 @@ def person_bill_rows(
         (invoice for invoice in in_range if matches_status(summaries[invoice.id], status)),
         key=bill_order_key,
     )
+    return invoices, summaries
 
-    items = []
-    for invoice in invoices:
-        summary = summaries[invoice.id]
-        items.append({
-            "invoice_id": invoice.id,
-            "invoice_number": invoice.invoice_number,
-            "invoice_date": invoice.invoice_date,
-            "ledger_id": invoice.ledger_id,
-            "ledger_name": invoice.ledger_name,
-            "total_amount": float(_money(invoice.total_amount)),
-            "credit_notes": summary.credited_amount,
-            "received": summary.paid_amount,
-            "tds": summary.tds_amount,
-            "balance": summary.remaining_amount,
-            "payment_status": summary.payment_status,
-        })
-    return items, totals_for(invoices, summaries)
+
+def _bill_row(invoice: Invoice, summary: InvoicePaymentSummary) -> dict:
+    return {
+        "invoice_id": invoice.id,
+        "invoice_number": invoice.invoice_number,
+        "invoice_date": invoice.invoice_date,
+        "ledger_id": invoice.ledger_id,
+        "ledger_name": invoice.ledger_name,
+        "total_amount": float(_money(invoice.total_amount)),
+        "credit_notes": summary.credited_amount,
+        "received": summary.paid_amount,
+        "tds": summary.tds_amount,
+        "balance": summary.remaining_amount,
+        "payment_status": summary.payment_status,
+    }
+
+
+def person_bill_rows(
+    db: Session,
+    company_id: int,
+    person: SalesPerson | None,
+    date_from: date | None,
+    date_to: date | None,
+    status: BillStatusFilter = "all",
+) -> tuple[list[dict], dict]:
+    """Every bill of the person that matches ``status``, oldest first, and their totals."""
+    invoices, summaries = _matching_bills(db, company_id, person, date_from, date_to, status)
+    return [_bill_row(invoice, summaries[invoice.id]) for invoice in invoices], totals_for(invoices, summaries)
 
 
 def person_invoices(
@@ -271,7 +283,8 @@ def person_invoices(
     page_size: int,
     status: BillStatusFilter = "all",
 ) -> tuple[list[dict], int, dict]:
-    """One page of ``person_bill_rows``, how many there are, and totals over all of them."""
-    items, totals = person_bill_rows(db, company_id, person, date_from, date_to, status)
+    """One page of the matching bills, how many there are, and totals over all of them."""
+    invoices, summaries = _matching_bills(db, company_id, person, date_from, date_to, status)
     start = (page - 1) * page_size
-    return items[start:start + page_size], len(items), totals
+    items = [_bill_row(invoice, summaries[invoice.id]) for invoice in invoices[start:start + page_size]]
+    return items, len(invoices), totals_for(invoices, summaries)
