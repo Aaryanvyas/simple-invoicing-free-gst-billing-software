@@ -146,7 +146,7 @@ describe('Phone cards wording', () => {
   });
 });
 
-describe('All / Paid / Unpaid chips (#1551)', () => {
+describe('All / Paid / Unpaid chips', () => {
   it('are the Due window chips, with the chosen one pressed', () => {
     const html = renderToStaticMarkup(<BillStatusChips value="unpaid" onChange={() => {}} />);
     expect(html).toContain('<div class="scope-presets sales-person-report__status" role="group" aria-label="Show bills">');
