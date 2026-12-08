@@ -2,12 +2,13 @@
 
 No delete: a bill keeps its sales person for life. Anyone in the company can
 list them (the bill composer needs the names); only an admin or manager changes
-the list. Every query is scoped to the active company.
+the list. Every query is scoped to the active company. Anyone who can see the
+Sales by person report can also download it as CSV (#1551).
 """
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -29,10 +30,12 @@ from src.services.sales_persons import (
     BillStatusFilter,
     find_by_name,
     find_sales_person,
+    person_bill_rows,
     person_invoices,
     sales_person_query,
     summary_rows,
 )
+from src.services.sales_report_csv import NO_SALES_PERSON, bills_csv, csv_filename, summary_csv
 
 router = APIRouter()
 editor = require_company_role(UserRole.admin, UserRole.manager)
@@ -102,6 +105,44 @@ def sales_person_summary(
     return SalesPersonSummaryOut(date_from=date_from, date_to=date_to, rows=rows, totals=totals)
 
 
+def _csv_download(content: bytes, filename: str) -> Response:
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# Before the "/{sales_person_id}" routes, like "/summary".
+@router.get("/summary/export")
+def export_sales_person_summary(
+    date_from: date | None = Query(None),
+    date_to: date | None = Query(None),
+    status: BillStatusFilter = Query("all"),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+    active_company: CompanyProfile = Depends(get_active_company),
+):
+    """The all-persons summary as CSV, with the same rows and totals as ``/summary``."""
+    _check_range(date_from, date_to)
+    rows, totals = summary_rows(db, active_company.id, date_from, date_to, status)
+    return _csv_download(summary_csv(rows, totals), csv_filename(None, date_from, date_to, status))
+
+
+def _bills_download(
+    db: Session,
+    company_id: int,
+    person: SalesPerson | None,
+    date_from: date | None,
+    date_to: date | None,
+    status: BillStatusFilter,
+) -> Response:
+    """Every bill of the person (all pages), oldest first, as CSV."""
+    items, totals = person_bill_rows(db, company_id, person, date_from, date_to, status)
+    who = person.name if person else NO_SALES_PERSON
+    return _csv_download(bills_csv(items, totals), csv_filename(who, date_from, date_to, status))
+
+
 def _invoices_out(
     db: Session,
     company_id: int,
@@ -129,6 +170,20 @@ def _invoices_out(
 
 
 # Also before "/{sales_person_id}/invoices", so "none" is never read as an id.
+@router.get("/none/invoices/export")
+def export_no_sales_person_invoices(
+    date_from: date | None = Query(None),
+    date_to: date | None = Query(None),
+    status: BillStatusFilter = Query("all"),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+    active_company: CompanyProfile = Depends(get_active_company),
+):
+    """The bills with no sales person as CSV (#1551)."""
+    _check_range(date_from, date_to)
+    return _bills_download(db, active_company.id, None, date_from, date_to, status)
+
+
 @router.get("/none/invoices", response_model=SalesPersonInvoicesOut)
 def no_sales_person_invoices(
     date_from: date | None = Query(None),
@@ -163,6 +218,24 @@ def sales_person_invoices(
     if person is None:
         raise HTTPException(status_code=404, detail="Sales person not found")
     return _invoices_out(db, active_company.id, person, date_from, date_to, page, page_size, status)
+
+
+@router.get("/{sales_person_id}/invoices/export")
+def export_sales_person_invoices(
+    sales_person_id: int,
+    date_from: date | None = Query(None),
+    date_to: date | None = Query(None),
+    status: BillStatusFilter = Query("all"),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+    active_company: CompanyProfile = Depends(get_active_company),
+):
+    """One sales person's bills as CSV (#1551): every page, the same order and totals as the screen."""
+    _check_range(date_from, date_to)
+    person = find_sales_person(db, active_company.id, sales_person_id)
+    if person is None:
+        raise HTTPException(status_code=404, detail="Sales person not found")
+    return _bills_download(db, active_company.id, person, date_from, date_to, status)
 
 
 @router.post("", response_model=SalesPersonOut, include_in_schema=False)

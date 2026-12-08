@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { FileSpreadsheet } from 'lucide-react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { getApiErrorMessage } from '../api/client';
 import type { CompanyProfile } from '../types/api';
@@ -17,10 +18,13 @@ import type { DateRange } from '../utils/dateRanges';
 import {
   BILL_STATUS_OPTIONS,
   BILLS_PAGE_SIZE,
+  CSV_DOWNLOAD_ERROR,
   NO_SALES_PERSON,
   billsTitle,
   buildSalesReportParams,
   canRecordPayments,
+  downloadSalesReportCsv,
+  exportsDisabled,
   fetchPersonBills,
   fetchReportSalesPersons,
   fetchSalesSummary,
@@ -68,6 +72,36 @@ export function BillStatusChips({ value, onChange }: { value: BillStatusFilter; 
           {option.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/**
+ * The panel's buttons (#1551). Export CSV now; Export PDF joins it here. At the
+ * right of the panel header on a desktop, a two-column grid under the chips on a
+ * phone. While one downloads, every button is off and it says `Downloading…`.
+ */
+export function ReportActions({
+  downloading,
+  disabled,
+  onExportCsv,
+}: {
+  downloading: 'csv' | null;
+  disabled: boolean;
+  onExportCsv: () => void;
+}) {
+  return (
+    <div className="sales-person-report__actions">
+      <button
+        type="button"
+        className="button button--ghost button--small"
+        disabled={disabled || downloading !== null}
+        aria-busy={downloading === 'csv' || undefined}
+        onClick={onExportCsv}
+      >
+        <FileSpreadsheet size={16} aria-hidden="true" />
+        {downloading === 'csv' ? 'Downloading…' : 'Export CSV'}
+      </button>
     </div>
   );
 }
@@ -328,6 +362,7 @@ export default function SalesByPersonPage() {
   const [paymentBill, setPaymentBill] = useState<PersonBill | null>(null);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
+  const [downloading, setDownloading] = useState<'csv' | null>(null);
 
   const presets = useMemo(() => salesReportPresets(activeFY), [activeFY]);
   const fyPreset = presets.find((preset) => preset.key === 'fy');
@@ -386,6 +421,17 @@ export default function SalesByPersonPage() {
     setPaymentBill(null);
     setSuccess(message);
     void queryClient.invalidateQueries({ queryKey: ['sales-persons'] });
+  }
+
+  async function exportCsv() {
+    setDownloading('csv');
+    try {
+      await downloadSalesReportCsv(person, range, status);
+    } catch {
+      setError(CSV_DOWNLOAD_ERROR);
+    } finally {
+      setDownloading(null);
+    }
   }
 
   function retry() {
@@ -591,6 +637,13 @@ export default function SalesByPersonPage() {
             </div>
           </div>
           {showChips ? <BillStatusChips value={status} onChange={(next) => setFilters(person, range, next)} /> : null}
+          {showChips ? (
+            <ReportActions
+              downloading={downloading}
+              disabled={!activeQuery.data || exportsDisabled(person, billsQuery.data)}
+              onExportCsv={() => { void exportCsv(); }}
+            />
+          ) : null}
           {body}
         </article>
       </section>

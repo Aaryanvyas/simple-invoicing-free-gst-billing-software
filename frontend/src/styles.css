@@ -11561,7 +11561,7 @@ a.ledger-chip:focus-visible {
 }
 
 /* 44px to tap on touch: the person select, the dates, the range and the
-   All / Paid / Unpaid chips (#1551). */
+   All / Paid / Unpaid chips and the export buttons (#1551). */
 @media (pointer: coarse), (max-width: 720px) {
   .sales-person-report__scope .select,
   .sales-person-report__scope .input,
@@ -11569,7 +11569,8 @@ a.ledger-chip:focus-visible {
   .sales-person-report__status .scope-preset,
   .sales-person-table .button,
   .sales-person-report__fy,
-  .sales-person-report__show-all {
+  .sales-person-report__show-all,
+  .sales-person-report__actions .button {
     min-height: 44px;
   }
 }
@@ -11578,6 +11579,50 @@ a.ledger-chip:focus-visible {
    widening the page. */
 .sales-person-report__panel {
   min-width: 0;
+}
+
+/* The export buttons (#1551). In the markup they come after the chips, which
+   is where a phone shows them; on a desktop the panel's grid lifts them to the
+   right of the header, as on Invoice Dues' "Due list". */
+.sales-person-report__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (min-width: 721px) {
+  .sales-person-report__panel {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .sales-person-report__panel > * {
+    grid-column: 1 / -1;
+  }
+
+  .sales-person-report__panel > .panel__header {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .sales-person-report__panel > .sales-person-report__actions {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+  }
+}
+
+/* A phone: two buttons a row, each half the panel and 44px to tap. */
+@media (max-width: 720px) {
+  .sales-person-report__actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .sales-person-report__actions .button {
+    min-height: 44px;
+    font-size: 0.875rem;
+  }
 }
 
 .sales-person-cards {
