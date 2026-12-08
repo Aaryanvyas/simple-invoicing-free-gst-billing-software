@@ -172,7 +172,7 @@ describe('All / Paid / Unpaid chips', () => {
   });
 });
 
-describe('Export CSV button (#1551)', () => {
+describe('Export CSV button', () => {
   const actions = (downloading: 'csv' | null, disabled = false) =>
     renderToStaticMarkup(<ReportActions downloading={downloading} disabled={disabled} onExportCsv={() => {}} />);
 
