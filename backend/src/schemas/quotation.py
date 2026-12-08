@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from src.core.document_limits import MONEY_LIMIT, QUANTITY_LIMIT
 from src.core.quantity import Quantity
+from src.core.validation import normalize_place_of_supply
 from src.schemas.invoice import InvoiceCreate, _check_tcs_amount, _check_tcs_rate, _validate_discount_value
 from src.schemas.ledger import LedgerOut
 from src.schemas.ledger_address import ShippingAddressInline
@@ -67,6 +68,9 @@ class QuotationFields(BaseModel):
     # Left out: 30 days from the quotation date on create, unchanged on edit.
     # Sent as null: never expires.
     valid_until: date | None = Field(default=None, ge=EARLIEST_DOCUMENT_DATE, le=LATEST_DOCUMENT_DATE)
+    # Two-digit GST state code, as on a sales invoice (#1583). Left out: the customer's
+    # GSTIN state, else the shop's own; on an edit for the same customer, what was saved.
+    place_of_supply: str | None = None
     reference_notes: str | None = None
     tax_inclusive: bool = False
     apply_round_off: bool = False
@@ -89,6 +93,11 @@ class QuotationFields(BaseModel):
     @classmethod
     def _check_discount_value(cls, value: float | None, info: ValidationInfo) -> float | None:
         return _check_places(_validate_discount_value(value, info), 2)
+
+    @field_validator("place_of_supply")
+    @classmethod
+    def _check_place_of_supply(cls, value: str | None) -> str | None:
+        return normalize_place_of_supply(value)
 
     @field_validator("tcs_rate")
     @classmethod
@@ -181,6 +190,8 @@ class QuotationOut(BaseModel):
     shipping_address: str | None = None
     shipping_address_label: str | None = None
     shipping_address_id: int | None = None
+    # None on a quotation saved before #1583: its tax heads came from the GSTINs.
+    place_of_supply: str | None = None
     reference_notes: str | None = None
     tax_inclusive: bool = False
     apply_round_off: bool = False
@@ -256,7 +267,9 @@ class QuotationConversionDraft(BaseModel):
     # discount was above the subtotal, the most it can be before GST, and a
     # 'discount_capped' warning says so.
     quotation_discount_value: float | None = None
-    # Whether the quotation's tax was IGST rather than CGST + SGST, from the GSTINs it
-    # was written with (a quotation stores no place of supply). The composer says so
-    # when a bill's place of supply, taken from the customer's last bill, changes it (#1463).
+    # Whether the quotation's tax was IGST rather than CGST + SGST: from its place of
+    # supply (#1583), or for one saved before that, the GSTINs it was written with. The
+    # composer says so when a bill's place of supply, taken from the customer's last
+    # bill, changes it (#1463); the draft carries the quotation's own place of supply,
+    # so that happens only for a quotation saved without one.
     quotation_interstate_supply: bool = False

@@ -4,10 +4,15 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import QuotationsPage from './QuotationsPage';
 import { quotationQueryKeys } from '../features/quotations/queryKeys';
+import { FIRST_INVOICE_QUERY_KEY } from '../features/firstInvoiceTour/tourSteps';
+import { activeCompanyId } from '../utils/getStarted';
 import type { PaginatedQuotations } from '../types/api';
 
-function render(initialEntry = '/quotations', data?: PaginatedQuotations) {
+function render(initialEntry = '/quotations', data?: PaginatedQuotations, hasInvoice?: boolean) {
   const client = new QueryClient();
+  if (hasInvoice !== undefined) {
+    client.setQueryData([...FIRST_INVOICE_QUERY_KEY, activeCompanyId()], hasInvoice);
+  }
   if (data) {
     const params = new URLSearchParams(initialEntry.split('?')[1] ?? '');
     const status = params.get('status') ?? undefined;
@@ -67,6 +72,28 @@ describe('QuotationsPage', () => {
     const html = render('/quotations', empty);
     expect(html).toContain('No quotations yet');
     expect(html).toContain('moves no stock');
+  });
+
+  it('with no bill at all, shows the first-bill block in the list and keeps the note above', () => {
+    const html = render('/quotations', empty, false);
+    expect(html).toContain('>No bills yet</h3>');
+    expect(html).toContain('Your first bill takes about a minute.');
+    expect(html).toContain('>Finish your first bill</button>');
+    expect(html).not.toContain('No quotations yet');
+    expect(html).not.toContain('Nothing matches these filters');
+  });
+
+  it('with bills, keeps today\'s empty message and no first-bill block', () => {
+    const html = render('/quotations', empty, true);
+    expect(html).toContain('No quotations yet');
+    expect(html).not.toContain('No bills yet');
+    expect(html).not.toContain('Finish your first bill');
+  });
+
+  it('with bills and a filter that matches nothing, keeps the filter message', () => {
+    const html = render('/quotations?status=expired', empty, true);
+    expect(html).toContain('Nothing matches these filters');
+    expect(html).not.toContain('No bills yet');
   });
 
   it('counts on the chips', () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FilePlus2, Plus } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { cancelCreditNote, createCreditNote, listCreditNotes } from '../api/creditNotes';
 import api, { getApiErrorMessage } from '../api/client';
 import CreditNotePreview from '../components/CreditNotePreview';
@@ -39,6 +39,9 @@ import { billedLineAmounts, returnPreviewTotal } from '../utils/creditNoteAmount
 import { toIsoDate } from '../utils/dateRanges';
 import { exportCreditNotesCsv } from './credit-notes/exports';
 import { numericParam, useDeepLinkScroll } from '../utils/deepLink';
+import FirstBillEmptyState from '../components/FirstBillEmptyState';
+import { useCompanyHasInvoice } from '../features/firstInvoiceTour/useCompanyHasInvoice';
+import { isFirstRun } from '../utils/getStarted';
 
 type SelectedLineItem = {
   invoice: Invoice;
@@ -58,6 +61,8 @@ function createQuantityKey(invoiceId: number, invoiceItemId: number) {
 }
 
 export default function CreditNotesPage() {
+  const companyHasInvoice = useCompanyHasInvoice();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryLedgerId = searchParams.get('ledger') || '';
   const queryInvoiceId = searchParams.get('invoice') || '';
@@ -839,6 +844,8 @@ export default function CreditNotesPage() {
               highlightId={highlightCreditNoteId}
               loading={loadingCreditNotes}
               hasFilters={hasFilters}
+              firstRun={isFirstRun(companyHasInvoice)}
+              onFinishFirstBill={() => navigate('/invoices')}
               page={listPage}
               totalPages={listTotalPages}
               total={listTotal}

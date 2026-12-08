@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchCompanyProfile, fetchDueInvoicePage, fetchInvoiceById, fetchLedgers, type DueInvoiceFilters } from '../features/invoices/api';
 import type { CompanyProfile, Invoice, Ledger } from '../types/api';
 import { sendDueReminders, type DueRemindersResponse } from '../api/emailLogs';
@@ -19,12 +19,15 @@ import {
 import { toIsoDate } from '../utils/dateRanges';
 import DueInvoiceRow from '../components/DueInvoiceRow';
 import DuesAgeingStrip from '../components/DuesAgeingStrip';
-import EmptyState from '../components/EmptyState';
 import LoadingState from '../components/LoadingState';
 import {
   parseInvoiceDueSort,
   type InvoiceDueSort,
 } from '../utils/invoiceDuesSorting';
+import { EmptyOrFirstBill } from '../components/FirstBillEmptyState';
+import { useCompanyHasInvoice } from '../features/firstInvoiceTour/useCompanyHasInvoice';
+import { DUES_EMPTY_FILTERED } from '../utils/salesEmptyMessages';
+import { isFirstRun } from '../utils/getStarted';
 
 const DUE_WINDOW_OPTIONS: { value: DueFilterMode; label: string }[] = [
   { value: 'overdue', label: 'Overdue' },
@@ -36,6 +39,8 @@ const DUE_WINDOW_OPTIONS: { value: DueFilterMode; label: string }[] = [
 ];
 
 export default function InvoiceDuesPage() {
+  const companyHasInvoice = useCompanyHasInvoice();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const sortOrder: InvoiceDueSort = parseInvoiceDueSort(
@@ -416,7 +421,11 @@ export default function InvoiceDuesPage() {
             {loading ? (
               <LoadingState message="Loading due invoices..." />
             ) : items.length === 0 ? (
-              <EmptyState message="No invoices match your due filters. Try adjusting the due window or search." />
+              <EmptyOrFirstBill
+                firstRun={isFirstRun(companyHasInvoice)}
+                onFinish={() => navigate('/invoices')}
+                message={DUES_EMPTY_FILTERED}
+              />
             ) : null}
             {!loading
               ? items.map((invoice) => (

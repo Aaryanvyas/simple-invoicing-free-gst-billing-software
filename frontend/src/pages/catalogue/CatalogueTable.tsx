@@ -49,6 +49,8 @@ const COLUMNS: Column[] = [
 type CatalogueTableProps = {
   rows: CatalogueRow[];
   loading: boolean;
+  /** A reload is running behind the rows on screen; focus waits for it to finish. */
+  refreshing?: boolean;
   currencyCode: string;
   sortBy: SortKey;
   sortOrder: SortOrder;
@@ -76,6 +78,7 @@ type CatalogueTableProps = {
 export default function CatalogueTable({
   rows,
   loading,
+  refreshing = false,
   currencyCode,
   sortBy,
   sortOrder,
@@ -117,7 +120,9 @@ export default function CatalogueTable({
   const priceEditRef = useRef<HTMLInputElement | null>(null);
 
   /* The row whose editor closed last: focus goes back to its Price button so a
-     keyboard or screen-reader user is not dropped at the top of the page. */
+     keyboard or screen-reader user is not dropped at the top of the page.
+     After a save this waits for the reload to finish, so focus is set on the
+     rows that stay on screen and is not lost to the swap. */
   const returnFocusId = useRef<number | null>(null);
   const prevEditingId = useRef<number | null>(null);
 
@@ -130,13 +135,13 @@ export default function CatalogueTable({
 
   /* After the editing row is replaced by the plain row (Save or Cancel). */
   useEffect(() => {
-    if (editingId !== null || loading || returnFocusId.current === null) return;
+    if (editingId !== null || loading || refreshing || returnFocusId.current === null) return;
     const id = returnFocusId.current;
     returnFocusId.current = null;
     document
       .querySelector<HTMLButtonElement>(`#catalogue-row-${id} .catalogue-price-button`)
       ?.focus();
-  }, [editingId, loading]);
+  }, [editingId, loading, refreshing]);
 
   useEffect(() => {
     if (editingId === null) return;
