@@ -106,6 +106,20 @@ def _money(value: float | None, currency: str) -> str:
     return _fmt_currency(float(value or 0), currency)
 
 
+def _unit_price_text(price: float | None, currency: str) -> str:
+    """A unit price to the paisa, or to four places when it is not a whole paisa.
+
+    A before-GST price taken out of a GST-inclusive price (84.7458) shows its extra
+    places so that quantity x price still gives the line amount printed beside it.
+    """
+    exact = Decimal(str(price or 0))
+    if exact == exact.quantize(Decimal("0.01")):
+        return _money(price, currency)
+    whole, _, places = f"{abs(exact):f}".partition(".")
+    sign = "-" if exact < 0 else ""
+    return f"{sign}{_money(int(whole), currency)[:-3]}.{places}"
+
+
 def _item_html(index: int, item: ThermalItem, doc: ThermalDoc) -> str:
     tags = " · ".join(
         part
@@ -117,7 +131,7 @@ def _item_html(index: int, item: ThermalItem, doc: ThermalDoc) -> str:
     )
     subs = "".join(f'<div class="small">{_e(line)}</div>' for line in item.sub_lines if line)
     if doc.show_prices:
-        calc = f"{_e(item.qty)} {_e(item.unit)} × {_money(item.price, doc.currency)}"
+        calc = f"{_e(item.qty)} {_e(item.unit)} × {_unit_price_text(item.price, doc.currency)}"
         line = (
             f'<table class="row"><tr><td class="small">{calc}</td>'
             f'<td class="r b">{_money(item.amount, doc.currency)}</td></tr></table>'
@@ -407,11 +421,27 @@ def _item_discount_line(item, currency: str, tax_inclusive: bool) -> str:
 
 
 def _ex_gst_unit_price(item, *, tax_inclusive: bool) -> float:
-    """The unit price before GST: as typed, or taken out of a GST-inclusive price."""
-    price = Decimal(str(item.unit_price or 0))
-    if tax_inclusive:
-        price = price / (1 + Decimal(str(item.gst_rate or 0)) / Decimal("100"))
-    return float(price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    """The unit price before GST, so that quantity x price = amount printed + discount printed.
+
+    The line amount (taxable value plus its share of the bill discount) and the line
+    discount are stored figures and print as they are. The price is what they add back
+    up to, over the quantity. It prints to the paisa when that still multiplies to the
+    same value; otherwise it keeps four places (a GST-inclusive 100 is 84.7458 ex GST),
+    instead of rounding first and leaving the printed lines a paisa off.
+    """
+    quantity = Decimal(str(item.quantity or 0))
+    paisa = Decimal("0.01")
+    if quantity <= 0:
+        return float(Decimal(str(item.unit_price or 0)).quantize(paisa, rounding=ROUND_HALF_UP))
+    line = (
+        Decimal(str(item.taxable_amount or 0))
+        + Decimal(str(getattr(item, "bill_discount_amount", 0) or 0))
+        + item_discount_amount(item, tax_inclusive=tax_inclusive)
+    )
+    price = (line / quantity).quantize(paisa, rounding=ROUND_HALF_UP)
+    if (price * quantity).quantize(paisa, rounding=ROUND_HALF_UP) != line:
+        price = (line / quantity).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    return float(price)
 
 
 def _line_items(doc_row, products, *, currency: str, serials=None, taxable_only=False, discounts=True):

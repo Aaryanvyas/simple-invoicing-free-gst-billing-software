@@ -333,3 +333,42 @@ class TestPdf:
             ("Taxable value", 300.0), ("CGST", 27.0), ("SGST", 27.0), ("Discount", -50.0),
         ]
         assert doc.grand_total == 304.0
+
+
+class TestThermalExGstLines:
+    """Thermal before-GST layout: quantity x printed price - discount = printed amount."""
+
+    def _doc(self, db_session, processor, ledger, *, buyer_gst, discounts=True):
+        ledger.gst = buyer_gst
+        hamper = _product(db_session, "Demo Gift Hamper", 18, 100)
+        extra = {"discount_type": "percentage", "discount_value": 10} if discounts else {}
+        invoice = _apply(
+            db_session, processor, ledger, tax_inclusive=True, lines=[(hamper, 3, 100, extra)],
+            **({"discount_type": "percentage", "discount_value": 10} if discounts else {}),
+        )
+        return thermal_invoice_doc(invoice, [hamper])
+
+    @staticmethod
+    def _printed_sum(item):
+        discount = sum(
+            float(re.search(r"\(-₹([\d.,]+)\)", line).group(1)) for line in item.sub_lines if "Disc:" in line
+        )
+        return round(round(item.price * float(item.qty), 2) - discount, 2)
+
+    def test_other_state_lines_add_up_to_the_amount(self, db_session, processor, ledger):
+        doc = self._doc(db_session, processor, ledger, buyer_gst=BUYER_OTHER_STATE)
+        item = doc.items[0]
+        assert item.amount == 228.82
+        assert self._printed_sum(item) == 228.82
+        html = _build_thermal_html(doc, 80)
+        assert "₹84.7467" in html and "-₹25.42" in html and "₹228.82" in html
+
+    def test_same_state_lines_still_add_up_to_the_amount(self, db_session, processor, ledger):
+        doc = self._doc(db_session, processor, ledger, buyer_gst=BUYER_SAME_STATE)
+        item = doc.items[0]
+        assert (item.price, item.amount) == (84.75, 228.83)
+        assert self._printed_sum(item) == 228.83
+
+    def test_without_discounts_the_layout_is_unchanged(self, db_session, processor, ledger):
+        doc = self._doc(db_session, processor, ledger, buyer_gst=BUYER_OTHER_STATE, discounts=False)
+        assert [(item.price, item.amount) for item in doc.items] == [(100.0, 300.0)]
