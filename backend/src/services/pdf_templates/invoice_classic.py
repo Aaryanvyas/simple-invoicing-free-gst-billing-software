@@ -93,7 +93,6 @@ CLASSIC_CSS = """
   th, td { padding: 3px 5px; vertical-align: top; }
   table.head { table-layout: fixed; border-bottom: 1px solid #000000; }
   table.head > tbody > tr > td.parties { width: 51%; border-right: 1px solid #000000; padding: 0; }
-  table.head > tbody > tr > td.metacell { padding: 0; }
   .blk { padding: 4px 7px 5px; }
   .blk + .blk { border-top: 1px solid #000000; }
   .blk .lab { font-size: 7.5px; font-style: italic; margin-bottom: 1px; }
@@ -103,12 +102,14 @@ CLASSIC_CSS = """
   table.seller td { padding: 0; }
   table.seller td.logocell { width: 1%; padding-right: 9px; }
   table.seller img.logo { max-height: 40px; max-width: 100px; object-fit: contain; display: block; margin-top: 1px; }
-  table.meta { table-layout: fixed; }
-  table.meta td { padding: 3px 7px; border-bottom: 1px solid #000000; }
-  table.meta td.odd { border-right: 1px solid #000000; }
-  table.meta tr.last td { border-bottom: 0; }
-  table.meta .k { font-size: 7.5px; display: block; }
-  table.meta .v { font-size: 10px; font-weight: 700; overflow-wrap: anywhere; }
+  /* The invoice details are rows of the head table itself, beside the parties cell (rowspan),
+     so the box is as tall as the header and the middle line runs down to the items table (#1593). */
+  table.head td.m { padding: 3px 7px; border-bottom: 1px solid #000000; }
+  table.head td.m.odd { border-right: 1px solid #000000; }
+  table.head tr.last td.m { border-bottom: 0; }
+  table.head tr.fill td.m { padding: 0; border-bottom: 0; }
+  table.head .k { font-size: 7.5px; display: block; }
+  table.head .v { font-size: 10px; font-weight: 700; overflow-wrap: anywhere; }
   table.lines { table-layout: fixed; }
   .lines th { border-bottom: 1px solid #000000; text-align: center; font-weight: 400; font-size: 8.5px; padding: 4px 5px; line-height: 1.2; }
   .lines td, .lines th { border-left: 1px solid #000000; }
@@ -122,7 +123,7 @@ CLASSIC_CSS = """
   .lines .sub.desc { font-style: italic; }
   .sn { white-space: nowrap; }
   .lines tr.sum td { padding: 2px 5px; }
-  .lines tr.sum.first td { border-top: 1px solid #000000; }
+  .lines tr.sum td { border-top: 1px solid #000000; }
   .lines tr.grand td { border-top: 1px solid #000000; font-size: 11px; font-weight: 700; padding: 4px 5px; }
   .lines .tax-lab { text-align: right; font-style: italic; font-weight: 700; }
   .lines .tot-lab { text-align: right; font-weight: 700; }
@@ -265,22 +266,24 @@ def build_classic_invoice_html(
     for i in range(0, len(cells), 2):
         (k1, v1), (k2, v2) = cells[i], cells[i + 1]
         meta_rows.append(
-            f'<tr><td class="odd"><span class="k">{k1}</span><span class="v">{v1}</span></td>'
-            f'<td><span class="k">{k2}</span><span class="v">{v2}</span></td></tr>'
+            f'<tr><td class="m odd"><span class="k">{k1}</span><span class="v">{v1}</span></td>'
+            f'<td class="m"><span class="k">{k2}</span><span class="v">{v2}</span></td></tr>'
         )
     challan = source_challan_text(invoice)
     if challan:
         meta_rows.append(
-            f'<tr><td colspan="2"><span class="k">Delivery Note / Challan No.</span><span class="v">{_e(challan)}</span></td></tr>'
+            f'<tr><td class="m" colspan="2"><span class="k">Delivery Note / Challan No.</span><span class="v">{_e(challan)}</span></td></tr>'
         )
     meta_rows[-1] = meta_rows[-1].replace("<tr>", '<tr class="last">', 1)
-    meta = f'<table class="meta">{"".join(meta_rows)}</table>'
-
+    # One more, empty row soaks up whatever height the parties cell has beyond the details.
+    meta_rows.append('<tr class="fill"><td class="m odd"></td><td class="m"></td></tr>')
+    first_meta_row = meta_rows[0].removeprefix("<tr>").removesuffix("</tr>")
     head = f"""
-  <table class="head"><tr>
-    <td class="parties">{seller}{buyer}{consignee}</td>
-    <td class="metacell">{meta}</td>
-  </tr></table>"""
+  <table class="head">
+    <colgroup><col style="width: 51%;" /><col style="width: 24.5%;" /><col style="width: 24.5%;" /></colgroup>
+    <tr><td class="parties" rowspan="{len(meta_rows)}">{seller}{buyer}{consignee}</td>{first_meta_row}</tr>
+    {"".join(meta_rows[1:])}
+  </table>"""
 
     # --- item lines ------------------------------------------------------
     ntax = 1 if interstate_supply else 2
