@@ -100,23 +100,35 @@ export function stalePlaceOfSupplyWarning(
   saved: string | null | undefined,
   current: string,
   ledgerGst?: string | null,
+  /** What the document is called: "quotation" or "proforma invoice" for an offer (#1583). */
+  documentWord = 'invoice',
 ): string | null {
   const buyerState = stateCode(ledgerGst);
   if (!saved || current !== saved || !STATE_CODES.has(buyerState) || buyerState === saved) return null;
   const name = (code: string) => GST_STATES.find((state) => state.code === code)?.name ?? code;
   return (
-    `This invoice was saved with ${saved} – ${name(saved)} as its place of supply, but the buyer's GSTIN `
+    `This ${documentWord} was saved with ${saved} – ${name(saved)} as its place of supply, but the buyer's GSTIN `
     + `is now in ${buyerState} – ${name(buyerState)}. It won't change on its own, so check it before saving.`
   );
+}
+
+/**
+ * Documents that carry a place of supply: a sales bill, and a quotation or proforma
+ * (#1583), which quote the tax the bill will charge. A purchase takes its state from
+ * the supplier's GSTIN; receipts and payments have no tax.
+ */
+export function takesPlaceOfSupply(voucherType: string): boolean {
+  return voucherType === 'sales' || voucherType === 'quotation' || voucherType === 'proforma';
 }
 
 /** The hint under the place of supply while it is still the one taken from the customer's last bill (#1463). */
 export const LAST_BILL_PLACE_OF_SUPPLY_HINT = 'Same as your last bill for this customer. Change it if this one is going to another state.';
 
 /**
- * Whether a new sale should look up the customer's last bill for its place of
- * supply (#1463). Only a customer with no GSTIN, since a GSTIN already names
- * the state; only a new sale by a seller with a GSTIN; and only while nothing
+ * Whether a new sale, quotation or proforma should look up the customer's last
+ * sales bill for its place of supply (#1463, #1583). Only a customer with no GSTIN,
+ * since a GSTIN already names the state; only a new document by a seller with a
+ * GSTIN; and only while nothing
  * has set the place of supply for this customer yet (a hand pick, or a copy,
  * repeat or conversion that carries its own).
  */
@@ -137,7 +149,7 @@ export function looksUpLastPlaceOfSupply({
   ledgerGst: string | null | undefined;
   choice: PlaceOfSupplyChoice | null;
 }): boolean {
-  if (voucherType !== 'sales' || editing || !stateCode(companyGst) || !ledgerId) return false;
+  if (!takesPlaceOfSupply(voucherType) || editing || !stateCode(companyGst) || !ledgerId) return false;
   if (ledgerGst === undefined || ledgerGst?.trim()) return false;
   return !(choice && choice.ledgerId === ledgerId);
 }
@@ -223,8 +235,9 @@ export function showsLastBillHint(
 
 /**
  * The notice in the "Creating a tax invoice from QT-…" box (#1463). A quotation or
- * proforma keeps no place of supply, so for a customer with no GSTIN its tax was
- * CGST + SGST, the shop's own state. When the bill starts at the state of the
+ * proforma saved before #1583 keeps no place of supply, so for a customer with no
+ * GSTIN its tax was CGST + SGST, the shop's own state. (One saved since carries its
+ * own into the bill, so no lookup runs and this stays empty.) When the bill starts at the state of the
  * customer's last bill instead, its tax heads change, and this says so before
  * saving. Empty when the heads are the same as the quotation's, when the place of
  * supply is the shop's own state (or was set back to it), and for a customer with

@@ -119,6 +119,23 @@ def _credited_on_line(db: Session, invoice_item_id: int, company_id: int | None)
     return Decimal(str(query.scalar() or 0))
 
 
+def _returned_amounts_on_line(db: Session, invoice_item_id: int, company_id: int | None) -> tuple[Decimal, Decimal]:
+    """Taxable value and GST actually credited by active goods returns."""
+    query = (
+        db.query(func.sum(CreditNoteItem.taxable_amount), func.sum(CreditNoteItem.tax_amount))
+        .join(CreditNote, CreditNote.id == CreditNoteItem.credit_note_id)
+        .filter(
+            CreditNoteItem.invoice_item_id == invoice_item_id,
+            CreditNote.status == "active",
+            CreditNote.credit_note_type != "discount",
+        )
+    )
+    if company_id is not None:
+        query = query.filter(company_scope(CreditNote.company_id, company_id))
+    taxable, tax = query.one()
+    return Decimal(str(taxable or 0)), Decimal(str(tax or 0))
+
+
 def _credited_on_invoice(db: Session, invoice_id: int, company_id: int | None) -> tuple[Decimal, Decimal]:
     """What active notes have already credited against a whole invoice: line totals and TCS."""
     query = (
@@ -533,6 +550,17 @@ def create_credit_note(
             tax = _pro_rata(line_tax, before, quantity, whole)
             half = _pro_rata(line_tax / Decimal("2"), before, quantity, whole)
             returned_before[ii.id] = before + quantity
+            if before and returned_before[ii.id] == whole:
+                # After a cancellation, the surviving notes may not represent the
+                # first shares of the line. Close against the amounts they took.
+                prior_taxable, prior_tax = _returned_amounts_on_line(db, ii.id, company_id)
+                for item in built_items:
+                    if item["invoice_item_id"] == ii.id:
+                        prior_taxable += item["taxable_amount"]
+                        prior_tax += item["tax_amount"]
+                taxable = max(line_taxable - prior_taxable, Decimal("0"))
+                tax = max(line_tax - prior_tax, Decimal("0"))
+                half = max(_money(line_tax / Decimal("2")) - prior_tax / Decimal("2"), Decimal("0"))
             # The goods can still come back when earlier notes have used up part of
             # the line's value, as a discount note does. They bring back only what
             # is left of it, and the note carries nothing once none is.

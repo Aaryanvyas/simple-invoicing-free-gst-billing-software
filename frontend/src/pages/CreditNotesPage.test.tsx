@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import CreditNotesPage from './CreditNotesPage';
@@ -8,9 +9,11 @@ import type { CreditNote } from '../types/api';
 
 function renderPage(entry = '/credit-notes') {
   return renderToStaticMarkup(
-    <MemoryRouter initialEntries={[entry]}>
-      <CreditNotesPage />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[entry]}>
+        <CreditNotesPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -93,6 +96,27 @@ describe('CreditNotesList', () => {
     const html = renderList({ hasFilters: true });
     expect(html).toContain(EMPTY_FILTERED);
     expect(html).not.toContain('button--primary');
+  });
+
+  it('with no bill at all, shows the first-bill block and no New credit note button', () => {
+    const html = renderList({ firstRun: true, onFinishFirstBill: () => {} });
+    expect(html).toContain('>No bills yet</h3>');
+    expect(html).toContain('>Finish your first bill</button>');
+    expect(html).not.toContain(EMPTY_NO_NOTES);
+    expect(html).not.toContain('New credit note');
+  });
+
+  it('with bills, keeps the no-notes message and its New credit note button', () => {
+    const html = renderList({ firstRun: false, onFinishFirstBill: () => {} });
+    expect(html).toContain(EMPTY_NO_NOTES);
+    expect(html).toContain('New credit note');
+    expect(html).not.toContain('No bills yet');
+  });
+
+  it('shows the loading message, not the first-bill block, while loading', () => {
+    const html = renderList({ firstRun: true, onFinishFirstBill: () => {}, loading: true });
+    expect(html).toContain('Loading credit notes...');
+    expect(html).not.toContain('No bills yet');
   });
 
   it('shows the loading message instead of the empty text', () => {

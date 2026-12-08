@@ -39,10 +39,17 @@ describe('looksUpLastPlaceOfSupply', () => {
     expect(looksUpLastPlaceOfSupply({ ...base, ledgerGst: undefined })).toBe(false);
   });
 
-  test('not for a purchase, a quotation or a proforma', () => {
+  test('a new quotation or proforma looks it up too (#1583)', () => {
+    expect(looksUpLastPlaceOfSupply({ ...base, voucherType: 'quotation' })).toBe(true);
+    expect(looksUpLastPlaceOfSupply({ ...base, voucherType: 'proforma' })).toBe(true);
+    expect(looksUpLastPlaceOfSupply({ ...base, voucherType: 'proforma', editing: true })).toBe(false);
+    expect(looksUpLastPlaceOfSupply({ ...base, voucherType: 'quotation', ledgerGst: '29AAAAA0000A1Z5' })).toBe(false);
+  });
+
+  test('not for a purchase, a receipt or a payment', () => {
     expect(looksUpLastPlaceOfSupply({ ...base, voucherType: 'purchase' })).toBe(false);
-    expect(looksUpLastPlaceOfSupply({ ...base, voucherType: 'quotation' })).toBe(false);
-    expect(looksUpLastPlaceOfSupply({ ...base, voucherType: 'proforma' })).toBe(false);
+    expect(looksUpLastPlaceOfSupply({ ...base, voucherType: 'receipt' })).toBe(false);
+    expect(looksUpLastPlaceOfSupply({ ...base, voucherType: 'payment' })).toBe(false);
   });
 
   test('not for a saved bill opened for editing', () => {

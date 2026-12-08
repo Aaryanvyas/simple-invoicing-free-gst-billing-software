@@ -20,7 +20,11 @@ Stock is not checked, so you can quote items you do not have yet.
 
 The bill discount works as on an [invoice](./invoices#bill-discount): it comes off the subtotal before GST. A quotation saved before this change keeps its discount after GST until you switch it.
 
-The PDF states that it is not a tax invoice and cannot be used to claim input tax credit, and that the GST shown is an estimate. The place of supply is not shown on these documents. Tax is split by comparing the two GSTINs, so for a customer with no GSTIN it is CGST + SGST. The app warns you on conversion if the split changes. That includes a customer with no GSTIN whose last sales bill went to another state: the invoice starts at that state, and the box at the top says the tax is now IGST instead of CGST + SGST. The total tax stays the same.
+The PDF states that it is not a tax invoice and cannot be used to claim input tax credit, and that the GST shown is an estimate.
+
+A quotation or proforma has a **Place of supply**, as a sales bill does. It sits under **Customer** and starts at the state on the customer's GSTIN. For a customer with no GSTIN it starts at the state of their last sales bill, or else at your own state. Tap **Change** to pick another state. Another state gives IGST; your own state gives CGST + SGST. The place of supply is saved with the document, printed on the PDF and the share page, and kept by **Convert to invoice** and **Duplicate**.
+
+Quotations saved before this field existed have no place of supply. They keep their totals, and their tax is split by comparing the two GSTINs. When you convert one for a customer with no GSTIN whose last sales bill went to another state, the invoice starts at that state, and the box at the top says the tax is now IGST instead of CGST + SGST. The total tax stays the same.
 
 ## Follow it up
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Download, FileText, Plus, Upload } from 'lucide-react';
 import api, { getApiErrorMessage } from '../api/client';
@@ -87,6 +87,8 @@ export default function CataloguePage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  // A refetch after a change: the rows on screen stay until the new ones arrive.
+  const [refreshing, setRefreshing] = useState(false);
   const [company, setCompany] = useState<CompanyProfile | null>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -129,10 +131,15 @@ export default function CataloguePage() {
   const statusFilter = view === 'inactive' ? 'inactive' : '';
   const lowStock = view === 'low';
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (keepRows = false) => {
     const requestId = latestRequest.current + 1;
     latestRequest.current = requestId;
-    setLoading(true);
+    if (keepRows) {
+      setRefreshing(true);
+    } else {
+      setRefreshing(false);
+      setLoading(true);
+    }
 
     try {
       const response = await api.get<PaginatedCatalogue>('/products/with-inventory', {
@@ -168,13 +175,36 @@ export default function CataloguePage() {
       setLoadFailed(true);
       setError(getApiErrorMessage(err, 'Unable to load the catalogue'));
     } finally {
-      if (latestRequest.current === requestId) setLoading(false);
+      if (latestRequest.current === requestId) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [page, debouncedSearch, statusFilter, lowStock, serials, sortBy, sortOrder]);
 
+  /* A refetch after a save or delete asks for the next render's list rather
+     than calling loadData itself. The handler that awaited the request holds
+     the loadData of the render it started in, so a search typed (or a 300 ms
+     debounce that landed) while the request was out would be thrown away: the
+     stale filters went out last, won the guard above and replaced the search
+     results with the old filters' list (often the unfiltered first page),
+     under a box still showing the new search. Bumping this runs the effect
+     below with the filters on screen. */
+  const [reloadToken, bumpReload] = useReducer((token: number) => token + 1, 0);
+  /* A reload after a change keeps the old rows on screen (no skeleton swap, so
+     no flash and no jump to the top); a filter change still shows the skeleton. */
+  const keepRowsOnReload = useRef(false);
+  const reloadData = useCallback(() => {
+    keepRowsOnReload.current = true;
+    setRefreshing(true);
+    bumpReload();
+  }, []);
+
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    const keepRows = keepRowsOnReload.current;
+    keepRowsOnReload.current = false;
+    void loadData(keepRows);
+  }, [loadData, reloadToken]);
 
   // The company profile only supplies the currency symbol and never changes
   // between pages, so it is fetched once rather than on every keystroke.
@@ -317,7 +347,7 @@ export default function CataloguePage() {
       const saved = await api.put<{ hsn_warning?: string | null }>(`/products/${editingId}/with-inventory`, parsed.value);
       setSuccess(`${editValues.name.trim()} saved.${saved.data.hsn_warning ? ` ${saved.data.hsn_warning}` : ''}`);
       cancelEdit();
-      await loadData();
+      reloadData();
     } catch (err) {
       // No answer at all: the app's standard line, not axios's "Network Error".
       setRowError(
@@ -335,7 +365,7 @@ export default function CataloguePage() {
     try {
       await api.delete(`/products/${target.id}`);
       setSuccess(`${target.name} deleted.`);
-      await loadData();
+      reloadData();
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to delete this product'));
     }
@@ -555,6 +585,7 @@ export default function CataloguePage() {
               <CatalogueTable
                 rows={rows}
                 loading={loading}
+                refreshing={refreshing}
                 currencyCode={currencyCode}
                 sortBy={sortBy}
                 sortOrder={sortOrder}
@@ -611,12 +642,12 @@ export default function CataloguePage() {
           onCancel={(changed) => {
             setFormOpen(false);
             // The product saved before the stock step failed: the row has changed.
-            if (changed) void loadData();
+            if (changed) reloadData();
           }}
           onSaved={(message) => {
             setFormOpen(false);
             setSuccess(message);
-            void loadData();
+            reloadData();
           }}
           onNeedsSerialBackfill={(product, payload) => {
             setFormOpen(false);
@@ -636,7 +667,7 @@ export default function CataloguePage() {
           onAdjusted={(message) => {
             setAdjustRow(null);
             setSuccess(message);
-            void loadData();
+            reloadData();
           }}
         />
       ) : null}
@@ -671,7 +702,7 @@ export default function CataloguePage() {
           onSaved={() => {
             setBackfill(null);
             setSuccess('Serial tracking enabled.');
-            void loadData();
+            reloadData();
           }}
           onCancel={() => setBackfill(null)}
         />
@@ -683,7 +714,7 @@ export default function CataloguePage() {
           onSaved={(count) => {
             setBulkUpdateOpen(false);
             setSuccess(count === 1 ? '1 product updated.' : count + ' products updated.');
-            void loadData();
+            reloadData();
           }}
         />
       )}
@@ -693,7 +724,7 @@ export default function CataloguePage() {
           onClose={() => setImportOpen(false)}
           onImported={() => {
             setSuccess('Catalogue imported.');
-            void loadData();
+            reloadData();
           }}
         />
       ) : null}

@@ -622,6 +622,8 @@ export type Quotation = {
   shipping_address: string | null;
   shipping_address_label: string | null;
   shipping_address_id: number | null;
+  /** Two-digit GST state code (#1583). Null on one saved before it: the GSTINs decided its tax heads. */
+  place_of_supply?: string | null;
   reference_notes: string | null;
   tax_inclusive: boolean;
   apply_round_off: boolean;
@@ -661,6 +663,8 @@ export type QuotationFields = {
   quotation_date?: string;
   /** Null means it never expires. Left out, the server defaults to 30 days. */
   valid_until?: string | null;
+  /** Two-digit GST state code (#1583). Left out: the customer's GSTIN state, else the shop's; kept on an edit. */
+  place_of_supply?: string | null;
   reference_notes?: string | null;
   tax_inclusive?: boolean;
   apply_round_off?: boolean;
@@ -708,7 +712,7 @@ export type QuotationConversionDraft = {
   quotation_total_amount?: number;
   /** The quotation's own bill discount; the invoice's is lower when it was above the subtotal. */
   quotation_discount_value?: number | null;
-  /** The quotation's tax was IGST rather than CGST + SGST, from the GSTINs it was written with (#1463). */
+  /** The quotation's tax was IGST rather than CGST + SGST: by its place of supply, or the GSTINs for one saved without (#1463, #1583). */
   quotation_interstate_supply?: boolean;
 };
 

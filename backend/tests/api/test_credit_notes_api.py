@@ -959,8 +959,47 @@ def test_cancelling_an_invoice_with_an_active_credit_note_is_refused(client, db_
 
     response = client.delete(f"/api/invoices/{invoice['id']}")
     assert response.status_code == 400, response.text
-    assert "credit notes against it" in response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "invoice_cancel_blocked"
+    assert "credit notes against it" in detail["message"]
+    assert detail["payments"] == []
+    assert detail["credit_notes"] == [{"id": note["id"], "number": note["credit_note_number"]}]
     assert _stock(db_session, product_id) == 94
+
+    # Also allocating a receipt to the same invoice returns BOTH blockers in one answer (#1542).
+    receipt = client.post(
+        "/api/payments/",
+        json={
+            "ledger_id": invoice["ledger_id"],
+            "voucher_type": "receipt",
+            "amount": 100,
+            "date": "2026-05-20T10:00:00",
+            "invoice_allocations": [{"invoice_id": invoice["id"], "allocated_amount": 100}],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    receipt_data = receipt.json()
+    both_resp = client.delete(f"/api/invoices/{invoice['id']}")
+    assert both_resp.status_code == 400, both_resp.text
+    both_detail = both_resp.json()["detail"]
+    assert both_detail["code"] == "invoice_cancel_blocked"
+    assert "credit notes against it" in both_detail["message"]
+    assert both_detail["credit_notes"] == [{"id": note["id"], "number": note["credit_note_number"]}]
+    assert both_detail["payments"] == [{
+        "id": receipt_data["id"],
+        "number": receipt_data["payment_number"],
+        "kind": "receipt",
+        "ledger_id": invoice["ledger_id"],
+    }]
+    assert client.put(
+        f"/api/payments/{receipt_data['id']}",
+        json={
+            "voucher_type": "receipt",
+            "amount": 100,
+            "date": "2026-05-20T10:00:00",
+            "invoice_allocations": [],
+        },
+    ).status_code == 200
 
     # Once the note is cancelled, the invoice cancels and stock is whole.
     response = client.post(f"/api/credit-notes/{note['id']}/cancel")
@@ -1046,6 +1085,36 @@ def test_a_cancelled_credit_note_is_kept_and_no_longer_counts(client, db_session
     assert response.status_code == 400, response.text
     assert "already cancelled" in response.text
     assert _stock(db_session, product_id) == 100
+
+
+@pytest.mark.parametrize("place_of_supply", ["29", "27"])
+def test_final_return_after_middle_credit_note_cancellation(client, gst_seller, place_of_supply):
+    invoice = _sale(
+        client,
+        {"quantity": 3, "unit_price": "33.33", "gst_rate": 18},
+        place_of_supply=place_of_supply,
+        apply_round_off=True,
+    )
+    assert invoice["total_amount"] == 118
+
+    def return_one():
+        response = _note(client, invoice, quantity=1)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    first, middle, last = [return_one() for _ in range(3)]
+    cancelled = client.post(f"/api/credit-notes/{middle['id']}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    replacement = return_one()
+
+    active = (first, last, replacement)
+    assert replacement["total_amount"] == middle["total_amount"] == 39.34
+    assert sum(n["taxable_amount"] for n in active) == pytest.approx(
+        invoice["taxable_amount"] + invoice["round_off_amount"]
+    )
+    for field in ("cgst_amount", "sgst_amount", "igst_amount", "total_amount"):
+        assert sum(n[field] for n in active) == pytest.approx(invoice[field]), field
+    assert client.get(f"/api/invoices/{invoice['id']}").json()["credit_status"] == "fully_credited"
 
 
 def test_a_ledger_or_product_left_with_only_a_cancelled_note_cannot_be_deleted(client, db_session):

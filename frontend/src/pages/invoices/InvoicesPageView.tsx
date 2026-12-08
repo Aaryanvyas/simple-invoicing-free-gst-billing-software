@@ -21,7 +21,7 @@ import { computeInvoiceTotals, computeLineTotal, gstHeads, priceColumnLabel, pri
 import { tcsLabel } from '../../utils/tcs';
 import { toIsoDate } from '../../utils/dateRanges';
 import { isInterstateSupply } from '../../utils/invoiceTax';
-import { LAST_BILL_PLACE_OF_SUPPLY_HINT, conversionTaxSplitNotice, isInterstatePlaceOfSupply, showsServerTaxSplitWarning, lastPlaceOfSupplyLookups, looksUpLastPlaceOfSupply, resolvePlaceOfSupply, showsLastBillHint, stalePlaceOfSupplyWarning, type PlaceOfSupplyChoice } from '../../utils/gstStates';
+import { LAST_BILL_PLACE_OF_SUPPLY_HINT, conversionTaxSplitNotice, isInterstatePlaceOfSupply, showsServerTaxSplitWarning, lastPlaceOfSupplyLookups, looksUpLastPlaceOfSupply, resolvePlaceOfSupply, showsLastBillHint, stalePlaceOfSupplyWarning, takesPlaceOfSupply, type PlaceOfSupplyChoice } from '../../utils/gstStates';
 import PlaceOfSupplyField from '../../components/PlaceOfSupplyField';
 import { createDueDateFormState, formatInvoiceDateLabel, resolveDueDate, type DueDateMode } from '../../utils/invoiceDueDate.ts';
 import {
@@ -668,6 +668,7 @@ export default function InvoicesPage() {
     savedPlaceOfSupply?.ledgerId === selectedLedgerId ? savedPlaceOfSupply.code : null,
     placeOfSupply,
     selectedLedger?.gst,
+    composerDocumentName(voucherType),
   );
   const lastPlaceLookupWanted = looksUpLastPlaceOfSupply({
     voucherType,
@@ -698,7 +699,9 @@ export default function InvoicesPage() {
     });
     return () => lookups.cancel();
   }, [lastPlaceLookupWanted, selectedLedgerId, company?.gst]);
-  const composerInterstateSupply = voucherType === 'sales' && placeOfSupply
+  /* A quotation or proforma quotes the tax its bill will charge, so it takes the
+     place of supply as a sales bill does (#1583). */
+  const composerInterstateSupply = takesPlaceOfSupply(voucherType) && placeOfSupply
     ? isInterstatePlaceOfSupply(placeOfSupply, company?.gst)
     : isInterstateSupply(company?.gst, selectedLedger?.gst);
 
@@ -1732,6 +1735,11 @@ export default function InvoicesPage() {
     setKeptSalesPerson(null);
     loadBillDiscount(quotation, { editing: true });
     setInvoiceDate(quotation.quotation_date);
+    /* As saved (#1583). One saved before it has none, so it shows the default:
+       for a customer with no GSTIN the shop's own state, which is what it charged. */
+    const savedPlace = quotation.place_of_supply ? { ledgerId: String(quotation.ledger_id), code: quotation.place_of_supply } : null;
+    setPlaceOfSupplyChoice(savedPlace);
+    setSavedPlaceOfSupply(savedPlace);
     setValidUntil(quotation.valid_until ?? '');
     validUntilEditedRef.current = true;
     const nextItems = quotationToFormItems(quotation);
@@ -1787,6 +1795,18 @@ export default function InvoicesPage() {
     setDueDateMode(dates.dueDateMode);
     setDueDate(dates.dueDate);
     setDueDateDays(dates.dueDateDays);
+    /* The quotation's own place of supply (#1583), so the bill charges the heads it
+       quoted and no last-bill lookup runs. A quotation saved before it has none: the
+       bill then starts where a new one for this customer would (#1463). */
+    if (invoice.place_of_supply) {
+      lastPlaceLookupsRef.current.cancel();
+      setPlaceOfSupplyChoice({ ledgerId: String(invoice.ledger_id), code: invoice.place_of_supply });
+      setLastBillPlace(null);
+      setLastBillFound(null);
+    } else {
+      setPlaceOfSupplyChoice(null);
+    }
+    setSavedPlaceOfSupply(null);
     const nextItems = conversionDraftToFormItems(invoice);
     itemsRef.current = nextItems;
     setItems(nextItems);
@@ -1870,6 +1890,7 @@ export default function InvoicesPage() {
         ledger_id: Number(selectedLedgerId),
         quotation_date: invoiceDate,
         valid_until: validUntil || null,
+        place_of_supply: placeOfSupply || null,
         reference_notes: referenceNotes.trim() || null,
         tax_inclusive: taxInclusive,
         apply_round_off: applyRoundOff,
@@ -2503,7 +2524,7 @@ export default function InvoicesPage() {
     )
     : [];
   const placeOfSupplyShown = placeOfSupplyMode({
-    applies: voucherType === 'sales' && Boolean(company?.gst?.trim()),
+    applies: takesPlaceOfSupply(voucherType) && Boolean(company?.gst?.trim()),
     ledgerId: selectedLedgerId,
     placeOfSupply,
     defaultPlaceOfSupply: resolvePlaceOfSupply(null, selectedLedgerId, company?.gst, selectedLedger?.gst),

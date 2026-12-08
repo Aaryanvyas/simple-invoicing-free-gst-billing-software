@@ -646,9 +646,9 @@ def _build_tax_liability(entries: list[TaxLedgerEntry]) -> TaxLiability:
     """What actually has to be paid, after input credit is set off.
 
     Output tax is what sales collected and input credit what purchases paid,
-    each net of its own credit notes. A head whose net runs backwards crosses
-    over: an output reversal beyond the output itself becomes credit, and an
-    input reversal beyond the input becomes liability.
+    each net of its own credit notes. A sales credit note beyond a head's
+    output leaves that output negative: it stays visible but is not input
+    credit. An input reversal beyond the input becomes liability.
 
     Set-off follows s.49(5), 49A, 49B and r.88A and is done by
     `compute_setoff`: IGST credit pays IGST first, then CGST or SGST in
@@ -3518,6 +3518,19 @@ def gstr1_export_csv(
     _raise_for_company_gstin(company_gstin)
 
     invoices = _gstr1_invoice_query(db, from_date, to_date, company_id)
+
+    # Refuse like the JSON export: a file with a blank HSN/SAC (or any other
+    # filing error) is rejected by the portal, so it must not be handed out.
+    validation_notes = _gstr1_credit_notes(db, from_date, to_date, company_id, include_expired=True)
+    validation_errors = _validate_gstr1_export(
+        db, company_gstin, invoices, validation_notes, _note_invoices(db, validation_notes, company_id)
+    )
+    if validation_errors:
+        raise HTTPException(
+            status_code=400,
+            detail="GSTR-1 validation failed: " + "; ".join(validation_errors),
+        )
+
     company_pos = _derive_place_of_supply(company_gstin)
 
     csv_buffer = StringIO(newline="")

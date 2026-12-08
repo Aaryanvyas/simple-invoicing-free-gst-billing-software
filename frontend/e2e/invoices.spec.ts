@@ -428,7 +428,7 @@ test.describe('Invoices', () => {
     await expect(page.locator('.empty-state')).toContainText('No invoices match “ZZZZNONEXISTENT999”.');
   });
 
-  test('shows friendly empty state with CTA when no invoices exist', async ({ authedPage: page }) => {
+  test('shows first-bill empty state with CTA when no invoices exist', async ({ authedPage: page }) => {
     // Mock only the invoices list to return empty so we can verify the empty-state UI
     await page.route(/\/api\/invoices\//, (route) =>
       route.fulfill({
@@ -458,10 +458,10 @@ test.describe('Invoices', () => {
     await page.waitForTimeout(1000);
 
     const emptyState = page.locator('.empty-state');
-    await expect(emptyState).toContainText('No invoices registered yet');
-    await expect(emptyState).toContainText('first invoice');
+    await expect(emptyState).toContainText('No bills yet');
+    await expect(emptyState).toContainText('Your first bill takes about a minute.');
 
-    const ctaButton = page.locator('button:has-text("Create First Invoice")');
+    const ctaButton = emptyState.getByRole('button', { name: 'Finish your first bill' });
     await expect(ctaButton).toBeVisible();
   });
 

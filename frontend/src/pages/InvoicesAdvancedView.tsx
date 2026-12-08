@@ -25,6 +25,10 @@ import EmptyState from '../components/EmptyState';
 import PageSizeSelect, { readStoredPageSize, storePageSize } from '../components/PageSizeSelect';
 import { numericParam, textParam } from '../utils/deepLink';
 import { invoiceFeedSummaryLine, isInvoiceFeedFiltered } from '../utils/invoiceFeedSummary';
+import FirstBillEmptyState from '../components/FirstBillEmptyState';
+import { useCompanyHasInvoice } from '../features/firstInvoiceTour/useCompanyHasInvoice';
+import { FEED_EMPTY_NO_INVOICES } from '../utils/salesEmptyMessages';
+import { isFirstRun } from '../utils/getStarted';
 
 type Breakdown = {
   credit: number;
@@ -78,6 +82,7 @@ function computePreset(preset: DatePreset): { from: string; to: string } {
 }
 
 export default function InvoicesAdvancedView() {
+  const companyHasInvoice = useCompanyHasInvoice();
   const { activeFY, loading: fyLoading } = useFY();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -682,6 +687,8 @@ export default function InvoicesAdvancedView() {
       <section className="panel invoice-feed-view__content">
         {loading ? (
           <EmptyState message="Loading invoices..." />
+        ) : invoices.length === 0 && isFirstRun(companyHasInvoice) ? (
+          <FirstBillEmptyState onFinish={() => navigate('/invoices')} />
         ) : invoices.length === 0 ? (
           <EmptyState
             message={
@@ -691,7 +698,7 @@ export default function InvoicesAdvancedView() {
                 // way out, since an empty result is as often a stale filter as
                 // it is a genuinely absent invoice.
                 ? `No invoices match “${invoiceSearch}”. Search covers invoice number, ledger, product and serial/IMEI — check the term, or clear the filters.`
-                : 'No invoices registered yet. Create your first invoice to get started.'
+                : FEED_EMPTY_NO_INVOICES
             }
             action={
               invoiceSearch
