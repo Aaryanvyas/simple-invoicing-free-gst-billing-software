@@ -10,11 +10,12 @@ every row of the whole report is 0 in that column. The CSV always keeps them.
 """
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from html import escape
 
 from src.models.company import CompanyProfile
 from src.services.pdf_paper import ReportPaper, page_css
+from src.services.gst_tax_service import IST
 from src.services.pdf_templates.builders import _fmt_inr
 from src.services.pdf_templates.ledger_template import _A5_REPORT_CSS
 from src.services.sales_report_csv import STATUS_WORDS, ordered_summary_rows, summary_name
@@ -97,8 +98,15 @@ def period_text(date_from: date | None, date_to: date | None) -> str:
 
 
 def _css_string(text: str) -> str:
-    """Text safe inside a CSS ``content: "…"`` string."""
-    return re.sub(r'[\\"\n\r]', lambda m: "\\" + format(ord(m.group()), "x") + " ", text)
+    """Text safe inside a CSS ``content: "…"`` string that sits in a ``<style>`` block.
+
+    ``<`` and ``>`` are escaped too: HTML ends the block at the first ``</style>``, whatever CSS thinks.
+    """
+    return re.sub(r'[\\"\n\r<>]', lambda m: "\\" + format(ord(m.group()), "x") + " ", text)
+
+
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 # Each column: key, heading, right-aligned, never wraps.
@@ -219,7 +227,11 @@ def build_sales_report_html(
     currency: str = "INR",
 ) -> str:
     """``who`` is the person's name, ``NO_SALES_PERSON``, or ``None`` for the all-persons summary."""
-    made_on = made_on or datetime.utcnow()
+    # India's date and time, the way every other document of the app is dated; a naive ``made_on`` is UTC.
+    made_on = made_on or _now_utc()
+    if made_on.tzinfo is None:
+        made_on = made_on.replace(tzinfo=timezone.utc)
+    made_on = made_on.astimezone(IST)
     headline, meaning = _SHOWING[status]
     if who is None:
         title = ALL_PERSONS
@@ -318,7 +330,7 @@ def build_sales_report_html(
   </section>
 
   <section class="footer">
-    <p class="muted">Generated on {made_on.strftime('%d %b %Y %H:%M UTC')}</p>
+    <p class="muted">Generated on {made_on.strftime('%d %b %Y %H:%M')} IST</p>
   </section>
 </div>
 </body>

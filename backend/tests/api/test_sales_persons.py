@@ -1261,6 +1261,42 @@ def test_pdf_handles_indian_names_and_markup_in_names(client, db_session, plain_
     assert 'Page 1 of 1' in " ".join(pages)
 
 
+def test_a_name_with_style_markup_cannot_break_out_of_the_pdfs_style_block(client, plain_parts):
+    """The person's name is in the page footer, a CSS string inside <style>: `<` must not end it (#1587)."""
+    evil = "Ravi</style><h1>INJECTED BODY</h1><style>"
+    ravi = _person(client, evil)
+    _sale(client, plain_parts, 100, "2026-03-10", ravi["id"])
+    _, pages = _pdf(client.get(f"/api/sales-persons/{ravi['id']}/invoices/pdf", params={"date_from": "2026-03-01", "date_to": "2026-03-31"}))
+    text = " ".join(pages)
+    # The name shows once as the heading and once in the footer, as plain text, and nothing was injected.
+    assert text.count(evil) == 2
+    assert "INJECTED BODY" not in text.replace(evil, "")
+
+
+def test_the_pdf_html_escapes_markup_in_every_css_string():
+    from src.services.sales_report_pdf import build_sales_report_html
+
+    totals = {"bills": 0, "billed": 0, "credit_notes": 0, "received": 0, "tds": 0, "balance": 0}
+    html = build_sales_report_html(None, who="A</style><h1>X</h1>", date_from=None, date_to=None, status="all", totals=totals, items=[])
+    style = html.split("<style>")[1].split("</style>")[0]
+    assert html.count("</style>") == 1 and "<" not in style and ">" not in style
+    assert "\\3c /style\\3e " in style
+    assert "<h1>X</h1>" not in html  # only the escaped copies, in the heading and <title>
+
+
+def test_the_pdfs_made_on_date_is_the_indian_date(monkeypatch):
+    from datetime import datetime, timezone
+
+    from src.services import sales_report_pdf
+
+    totals = {"bills": 0, "billed": 0, "credit_notes": 0, "received": 0, "tds": 0, "balance": 0}
+    # 20:00 UTC on 7 December is 01:30 on 8 December in India.
+    monkeypatch.setattr(sales_report_pdf, "_now_utc", lambda: datetime(2026, 12, 7, 20, 0, tzinfo=timezone.utc))
+    html = sales_report_pdf.build_sales_report_html(None, who="Ravi", date_from=None, date_to=None, status="all", totals=totals, items=[])
+    assert "<h4>08 Dec 2026</h4>" in html
+    assert "Generated on 08 Dec 2026 01:30 IST" in html
+
+
 def test_a_company_that_prints_on_thermal_paper_still_gets_an_a4_report(client, db_session, mixed_bills):
     db_session.query(CompanyProfile).update({"default_pdf_paper": "thermal80"})
     db_session.commit()
