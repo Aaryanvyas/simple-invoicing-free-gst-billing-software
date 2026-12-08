@@ -28,7 +28,7 @@ from src.mcp_server.schema import (
 )
 
 # Measured against the real spec on 2026-09-08.
-EXPECTED_OPERATIONS = 202  # Includes GET /api/tax-withholding-sections, the four /api/tds routes, the two TCS report routes, the three /api/products/bulk-update routes, the two /api/company/invoice-design routes and the six /api/sales-persons routes
+EXPECTED_OPERATIONS = 205  # Includes GET /api/tax-withholding-sections, the four /api/tds routes, the two TCS report routes, the three /api/products/bulk-update routes, the two /api/company/invoice-design routes and the nine /api/sales-persons routes
 EXPECTED_TOOLS = 136  # generated only; `search` and `fetch` are added on top
 # The /api/quotations routes added ten operations and ten tools, and the GSTR-3B
 # worksheet three of each.
@@ -61,13 +61,16 @@ EXPECTED_TOOLS = 136  # generated only; `search` and `fetch` are added on top
 # Reports screen, UI-only in v1, and add two operations and no tool.
 # GET /api/sales-persons/none/invoices (#1484: the bills with no sales person) is
 # read by the same screen and adds one operation and no tool.
+# The three sales person report CSV exports (#1551: summary, a person's bills, the
+# bills with no sales person) are the same screen's Export CSV and add three
+# operations and no tool.
 # The seven SMTP routes, POST /api/users/ and POST /api/company/companies are
 # excluded: they act beyond the one company a connection is approved for, and
 # took the generated tools from 151 to 142.
 # GET /api/users/, the four /api/shortcuts routes and POST /api/marketplace/sync-all
 # are excluded too: the deployment's accounts, one person's own settings and a sync
 # of every company are not the connection's company. 142 to 136.
-EXPECTED_EXCLUDED = 65
+EXPECTED_EXCLUDED = 68
 EXPECTED_MULTIPART_SKIPPED = 1
 
 
@@ -110,6 +113,9 @@ def test_sales_person_routes_are_not_exposed_as_tools(registry):
         prefix + "/summary",
         prefix + "/{sales_person_id}/invoices",
         prefix + "/none/invoices",
+        prefix + "/summary/export",
+        prefix + "/{sales_person_id}/invoices/export",
+        prefix + "/none/invoices/export",
     }
     assert not [tool.name for tool in registry.specs.values() if tool.path.startswith(prefix)]
 
