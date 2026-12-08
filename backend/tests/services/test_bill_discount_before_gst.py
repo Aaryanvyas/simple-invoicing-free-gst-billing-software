@@ -333,3 +333,80 @@ class TestPdf:
             ("Taxable value", 300.0), ("CGST", 27.0), ("SGST", 27.0), ("Discount", -50.0),
         ]
         assert doc.grand_total == 304.0
+
+
+class TestThermalBeforeGstLinesAddUp:
+    """Thermal before-GST layout: the line amount counts, the unit price stays at 2 places.
+
+    A GST-inclusive price taken ex-GST (100 / 1.18 = 84.7458) prints as 84.75, so
+    qty x price can be a paisa off the stored line amount. The amount is never moved
+    (it adds up to Subtotal and the invoice total); the discount printed under the
+    line is the gap between the printed price x qty and that amount, so each line
+    reads price x qty - discount = amount, as on the A4 tax-inclusive layouts (#1569).
+    """
+
+    @staticmethod
+    def _doc(db_session, processor, ledger, *, buyer_gst, qty=3, price=100, inclusive=True,
+             line_discount=True, bill_discount=True, decimal=False):
+        ledger.gst = buyer_gst
+        hamper = _product(db_session, "Demo Gift Hamper", 18, price)
+        hamper.allow_decimal = decimal
+        db_session.flush()
+        extra = {"discount_type": "percentage", "discount_value": 10} if line_discount else {}
+        bill = {"discount_type": "percentage", "discount_value": 10} if bill_discount else {}
+        invoice = _apply(
+            db_session, processor, ledger, tax_inclusive=inclusive,
+            lines=[(hamper, qty, price, extra)], **bill,
+        )
+        return thermal_invoice_doc(invoice, [hamper])
+
+    @staticmethod
+    def _printed_discount(item):
+        found = [re.search(r"\(-₹([\d.,]+)\)", line) for line in item.sub_lines if "Disc:" in line]
+        return Decimal(found[0].group(1).replace(",", "")) if found else Decimal("0")
+
+    CASES = [
+        # (buyer, qty, price, inclusive, line discount, bill discount, decimal qty)
+        (BUYER_OTHER_STATE, 3, 100, True, True, True, False),  # IGST: the reported one
+        (BUYER_SAME_STATE, 3, 100, True, True, True, False),   # CGST + SGST
+        (BUYER_OTHER_STATE, 1, 100, True, True, True, False),  # quantity 1
+        (BUYER_SAME_STATE, 1, 100, True, True, True, False),
+        (BUYER_OTHER_STATE, 2.5, 99, True, True, True, True),  # fractional quantity
+        (BUYER_SAME_STATE, 2.5, 99, True, True, True, True),
+        (BUYER_OTHER_STATE, 7, 33.33, True, True, True, False),
+        (BUYER_SAME_STATE, 7, 33.33, True, True, True, False),
+        (BUYER_OTHER_STATE, 3, 100, True, True, False, False),  # line discount only: with-tax layout, as before
+        (BUYER_SAME_STATE, 3, 100, True, True, False, False),
+        (BUYER_OTHER_STATE, 3, 100, False, True, True, False),  # price before GST
+    ]
+
+    @pytest.mark.parametrize("case", CASES)
+    @pytest.mark.parametrize("width", [80, 58])
+    def test_lines_add_up_and_the_price_has_two_places(self, db_session, processor, ledger, case, width):
+        buyer, qty, price, inclusive, line_d, bill_d, decimal = case
+        doc = self._doc(
+            db_session, processor, ledger, buyer_gst=buyer, qty=qty, price=price,
+            inclusive=inclusive, line_discount=line_d, bill_discount=bill_d, decimal=decimal,
+        )
+        item = doc.items[0]
+        printed_price = Decimal(str(item.price))
+        assert printed_price == printed_price.quantize(Decimal("0.01"))
+        gross = (printed_price * Decimal(str(qty))).quantize(Decimal("0.01"), rounding="ROUND_HALF_UP")
+        assert gross - self._printed_discount(item) == Decimal(str(item.amount))
+        if bill_d:
+            # The amounts still add up to the Subtotal printed below.
+            assert doc.totals[0] == ("Subtotal", pytest.approx(item.amount))
+        html = _build_thermal_html(doc, width)
+        assert f"₹{item.price:.2f}" in html and f"₹{item.amount:.2f}" in html
+
+    def test_the_reported_line(self, db_session, processor, ledger):
+        doc = self._doc(db_session, processor, ledger, buyer_gst=BUYER_OTHER_STATE)
+        item = doc.items[0]
+        assert (item.price, item.amount) == (84.75, 228.82)
+        assert "Disc: 10% (-₹25.43)" in item.sub_lines
+        assert doc.totals[0] == ("Subtotal", 228.82)
+
+    def test_a_line_with_no_discount_keeps_its_price_and_amount(self, db_session, processor, ledger):
+        doc = self._doc(db_session, processor, ledger, buyer_gst=BUYER_OTHER_STATE, line_discount=False)
+        # No discount line to carry the paisa: the amount counts, the price prints as it is.
+        assert [(item.price, item.amount) for item in doc.items] == [(84.75, 254.24)]

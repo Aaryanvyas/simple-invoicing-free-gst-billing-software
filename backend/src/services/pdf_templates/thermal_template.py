@@ -404,6 +404,23 @@ def _ex_gst_unit_price(item, *, tax_inclusive: bool) -> float:
     return float(price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def _printed_line_discount(item, price: float, amount: float) -> Decimal | None:
+    """The discount that makes a before-GST line add up: printed price x qty, less the amount.
+
+    The price prints at two places (a GST-inclusive 100 is 84.7458 ex GST, printed
+    84.75), so qty x price can sit a paisa off the stored line amount. The amount is
+    the figure that counts and is never moved: it adds up to the Subtotal and the
+    invoice total. The paisa goes on the discount printed under the line, the way the
+    A4 tax-inclusive layouts derive theirs from the printed price (#1569). None when
+    the line has no discount to carry it, or the result would not be a discount.
+    """
+    if not item.discount_type or float(item.discount_value or 0) <= 0:
+        return None
+    gross = (Decimal(str(price)) * Decimal(str(item.quantity or 0))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    discount = gross - Decimal(str(amount))
+    return discount if discount > 0 else None
+
+
 def _line_items(doc_row, products, *, currency: str, serials=None, taxable_only=False, discounts=True):
     product_map = {product.id: product for product in products}
     tax_inclusive = bool(getattr(doc_row, "tax_inclusive", False))
@@ -414,6 +431,16 @@ def _line_items(doc_row, products, *, currency: str, serials=None, taxable_only=
     items = []
     for index, item in enumerate(doc_row.items or []):
         prod = product_map.get(item.product_id)
+        price = (
+            _ex_gst_unit_price(item, tax_inclusive=tax_inclusive) if before_tax
+            else float(item.unit_price or 0) if taxable_only
+            else _pdf_unit_price(item, tax_inclusive=tax_inclusive)
+        )
+        amount = (
+            float(Decimal(str(item.taxable_amount or 0)) + Decimal(str(getattr(item, "bill_discount_amount", 0) or 0)))
+            if before_tax
+            else float((item.taxable_amount if taxable_only else item.line_total) or 0)
+        )
         sub_lines = [item.description or ""]
         if discounts:
             sub_lines.append(
@@ -422,6 +449,7 @@ def _line_items(doc_row, products, *, currency: str, serials=None, taxable_only=
                     currency,
                     tax_inclusive=tax_inclusive,
                     with_tax=tax_inclusive and not before_tax,
+                    amount=_printed_line_discount(item, price, amount) if before_tax else None,
                 )
             )
         if line_serials[index]:
@@ -434,16 +462,8 @@ def _line_items(doc_row, products, *, currency: str, serials=None, taxable_only=
                 rate=float(item.gst_rate or 0),
                 qty=_pdf_display_quantity(item.quantity, getattr(prod, "allow_decimal", None) if prod else None),
                 unit=_pdf_display_unit(getattr(prod, "unit", None) if prod else None),
-                price=(
-                    _ex_gst_unit_price(item, tax_inclusive=tax_inclusive) if before_tax
-                    else float(item.unit_price or 0) if taxable_only
-                    else _pdf_unit_price(item, tax_inclusive=tax_inclusive)
-                ),
-                amount=(
-                    float(Decimal(str(item.taxable_amount or 0)) + Decimal(str(getattr(item, "bill_discount_amount", 0) or 0)))
-                    if before_tax
-                    else float((item.taxable_amount if taxable_only else item.line_total) or 0)
-                ),
+                price=price,
+                amount=amount,
             )
         )
     return items

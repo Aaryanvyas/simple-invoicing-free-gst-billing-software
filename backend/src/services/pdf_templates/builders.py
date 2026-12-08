@@ -130,8 +130,12 @@ def line_discount_label(
     *,
     tax_inclusive: bool,
     with_tax: bool | None = None,
+    amount: Decimal | None = None,
 ) -> str:
     """``Disc: 10% (-₹50.00)`` for a line's own discount; empty when it has none.
+
+    ``amount`` prints that figure instead of the one worked out from the line: the
+    thermal before-GST layout derives it from the printed price so the line adds up.
 
     ``tax_inclusive`` is the document's pricing mode and decides how the ex-GST
     discount is recovered. ``with_tax`` decides whether the printed amount
@@ -146,11 +150,12 @@ def line_discount_label(
         return ""
     if with_tax is None:
         with_tax = tax_inclusive
-    amount = (
-        _line_discount_gross(item)
-        if with_tax
-        else item_discount_amount(item, tax_inclusive=tax_inclusive)
-    )
+    if amount is None:
+        amount = (
+            _line_discount_gross(item)
+            if with_tax
+            else item_discount_amount(item, tax_inclusive=tax_inclusive)
+        )
     if item.discount_type == "percentage":
         return f"Disc: {_fmt_rate(raw_value)}% (-{_fmt_currency(float(amount), currency)})"
     return f"Disc: {_fmt_currency(float(amount), currency)} off"
