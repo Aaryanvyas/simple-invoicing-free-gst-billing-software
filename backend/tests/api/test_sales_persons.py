@@ -594,7 +594,7 @@ def test_dates_include_both_ends_and_either_may_be_left_out(client, plain_parts)
     assert billed(date_from="2027-01-01") == 0.0
 
     listed = _ok(client.get(f"/api/sales-persons/{ravi['id']}/invoices", params={"date_from": "2026-03-10", "date_to": "2026-03-20"}))
-    assert [row["total_amount"] for row in listed["items"]] == [1000.0, 100.0, 10.0]  # newest first
+    assert [row["total_amount"] for row in listed["items"]] == [10.0, 100.0, 1000.0]  # oldest first (#1551)
     assert client.get("/api/sales-persons/summary", params={"date_from": "2026-03-21", "date_to": "2026-03-10"}).status_code == 400
 
 
@@ -654,7 +654,8 @@ def test_totals_cover_the_whole_set_and_pages_split_it(client, plain_parts):
     first = _ok(client.get(f"/api/sales-persons/{ravi['id']}/invoices", params={"page": 1, "page_size": 2}))
     last = _ok(client.get(f"/api/sales-persons/{ravi['id']}/invoices", params={"page": 3, "page_size": 2}))
     assert (first["total"], first["total_pages"], len(first["items"]), len(last["items"])) == (5, 3, 2, 1)
-    assert [row["total_amount"] for row in first["items"]] == [50.0, 40.0]
+    assert [row["total_amount"] for row in first["items"]] == [10.0, 20.0]
+    assert [row["total_amount"] for row in last["items"]] == [50.0]
     assert first["totals"] == last["totals"]
     assert first["totals"]["billed"] == 150.0 and first["totals"]["bills"] == 5
 
@@ -796,8 +797,8 @@ def test_none_lists_exactly_the_bills_the_no_sales_person_row_counts(client, pla
 
     listed = _ok(client.get("/api/sales-persons/none/invoices"))
     assert (listed["sales_person_id"], listed["name"], listed["is_active"]) == (None, None, None)
-    assert [row["invoice_id"] for row in listed["items"]] == [newer["id"], older["id"]]
-    assert [row["payment_status"] for row in listed["items"]] == ["unpaid", "partial"]
+    assert [row["invoice_id"] for row in listed["items"]] == [older["id"], newer["id"]]
+    assert [row["payment_status"] for row in listed["items"]] == ["partial", "unpaid"]
     assert _figures(listed["totals"]) == _figures(_row(_summary(client), None))
     assert _figures(listed["totals"]) == {"bills": 2, "billed": 100.0, "credit_notes": 0.0, "received": 15.0, "tds": 0.0, "balance": 85.0}
 
@@ -807,7 +808,7 @@ def test_none_takes_the_same_dates_and_pages_as_a_person(client, plain_parts):
         _sale(client, plain_parts, 10 * (index + 1), f"2026-03-1{index}")
 
     in_range = _ok(client.get("/api/sales-persons/none/invoices", params={"date_from": "2026-03-11", "date_to": "2026-03-12"}))
-    assert [row["total_amount"] for row in in_range["items"]] == [30.0, 20.0]
+    assert [row["total_amount"] for row in in_range["items"]] == [20.0, 30.0]
     second = _ok(client.get("/api/sales-persons/none/invoices", params={"page": 2, "page_size": 2}))
     assert (second["total"], second["total_pages"], len(second["items"]), second["totals"]["bills"]) == (3, 2, 1, 3)
     reversed_range = client.get("/api/sales-persons/none/invoices", params={"date_from": "2026-03-12", "date_to": "2026-03-11"})
@@ -829,3 +830,127 @@ def test_none_never_shows_another_companys_bills(client, two_shops, act_as):
     act_as(bob)
     theirs = _ok(client.get("/api/sales-persons/none/invoices", headers=iso._headers(beta)))
     assert (theirs["items"], theirs["total"]) == ([], 0)
+
+
+# ── All / Paid / Unpaid and oldest first (#1551) ─────────────────────────────
+
+
+@pytest.fixture
+def mixed_bills(client, plain_parts):
+    """Ravi: unpaid, part paid, paid in cash, paid by a credit note. Sita: one paid bill.
+    Farah: active, no bills. One part-paid bill with no sales person."""
+    ledger, _ = plain_parts
+    ravi, sita, farah = _person(client, "Ravi"), _person(client, "Sita"), _person(client, "Farah")
+    unpaid = _sale(client, plain_parts, 1000, "2026-03-10", ravi["id"])
+    part = _sale(client, plain_parts, 500, "2026-03-11", ravi["id"])
+    cash = _sale(client, plain_parts, 300, "2026-03-12", ravi["id"])
+    credited = _sale(client, plain_parts, 200, "2026-03-13", ravi["id"])
+    sitas = _sale(client, plain_parts, 80, "2026-03-14", sita["id"])
+    loose = _sale(client, plain_parts, 60, "2026-03-15")
+    _receipt(client, ledger, [
+        {"invoice_id": part["id"], "allocated_amount": 100},
+        {"invoice_id": cash["id"], "allocated_amount": 300},
+        {"invoice_id": sitas["id"], "allocated_amount": 80},
+        {"invoice_id": loose["id"], "allocated_amount": 10},
+    ])
+    _discount_note(client, credited, 200)
+    return {
+        "ravi": ravi, "sita": sita, "farah": farah,
+        "unpaid": unpaid, "part": part, "cash": cash, "credited": credited, "sitas": sitas, "loose": loose,
+    }
+
+
+def _listed(client, person, **params):
+    return _ok(client.get(f"/api/sales-persons/{person}/invoices", params=params))
+
+
+def test_paid_and_unpaid_use_the_bill_lists_status_and_add_up_to_all(client, mixed_bills):
+    ravi = mixed_bills["ravi"]["id"]
+    every = _summary(client)
+    paid = _summary(client, status="paid")
+    unpaid = _summary(client, status="unpaid")
+
+    # A bill settled by a credit note is paid, as on the bill list and Dues.
+    assert _figures(_row(paid, ravi)) == {
+        "bills": 2, "billed": 500.0, "credit_notes": 200.0, "received": 300.0, "tds": 0.0, "balance": 0.0,
+    }
+    # Unpaid is everything still due, part paid included.
+    assert _figures(_row(unpaid, ravi)) == {
+        "bills": 2, "billed": 1500.0, "credit_notes": 0.0, "received": 100.0, "tds": 0.0, "balance": 1400.0,
+    }
+    assert _figures(_row(unpaid, None))["bills"] == 1
+    assert _figures(_row(paid, None))["bills"] == 0
+
+    for key in ("bills", "billed", "credit_notes", "received", "tds", "balance"):
+        assert paid["totals"][key] + unpaid["totals"][key] == pytest.approx(every["totals"][key])
+        for row in every["rows"]:
+            person = row["sales_person_id"]
+            assert _row(paid, person)[key] + _row(unpaid, person)[key] == pytest.approx(row[key])
+
+
+def test_every_listed_person_stays_listed_at_zero_under_a_filter(client, mixed_bills):
+    names = [row["name"] for row in _summary(client)["rows"]]
+    assert names == ["Farah", "Ravi", "Sita", None]
+    unpaid = _summary(client, status="unpaid")
+    assert [row["name"] for row in unpaid["rows"]] == names
+    assert _figures(_row(unpaid, mixed_bills["sita"]["id"])) == {
+        "bills": 0, "billed": 0.0, "credit_notes": 0.0, "received": 0.0, "tds": 0.0, "balance": 0.0,
+    }
+    assert _row(unpaid, mixed_bills["farah"]["id"])["bills"] == 0
+
+
+def test_a_removed_person_with_bills_in_the_range_keeps_their_row_under_a_filter(client, mixed_bills):
+    sita = mixed_bills["sita"]["id"]
+    _ok(client.put(f"/api/sales-persons/{sita}", json={"is_active": False}))
+    assert _row(_summary(client, status="unpaid"), sita)["bills"] == 0
+    assert _row(_summary(client, status="paid"), sita)["bills"] == 1
+
+
+def test_one_persons_bills_rows_totals_and_pages_follow_the_filter(client, mixed_bills):
+    ravi = mixed_bills["ravi"]["id"]
+    unpaid = _listed(client, ravi, status="unpaid")
+    assert [row["invoice_id"] for row in unpaid["items"]] == [mixed_bills["unpaid"]["id"], mixed_bills["part"]["id"]]
+    assert [row["payment_status"] for row in unpaid["items"]] == ["unpaid", "partial"]
+    assert (unpaid["total"], unpaid["total_pages"]) == (2, 1)
+    assert _figures(unpaid["totals"]) == _figures(_row(_summary(client, status="unpaid"), ravi))
+
+    paid = _listed(client, ravi, status="paid", page=2, page_size=1)
+    assert [row["invoice_id"] for row in paid["items"]] == [mixed_bills["credited"]["id"]]
+    assert (paid["total"], paid["total_pages"], paid["totals"]["bills"]) == (2, 2, 2)
+
+    every = _listed(client, ravi)
+    assert every["total"] == unpaid["total"] + paid["total"] == 4
+    assert every["totals"]["balance"] == unpaid["totals"]["balance"] + paid["totals"]["balance"]
+
+
+def test_the_no_sales_person_bills_follow_the_filter(client, mixed_bills):
+    assert [row["invoice_id"] for row in _listed(client, "none", status="unpaid")["items"]] == [mixed_bills["loose"]["id"]]
+    nothing = _listed(client, "none", status="paid")
+    assert (nothing["items"], nothing["total"], nothing["total_pages"], nothing["totals"]["bills"]) == ([], 0, 1, 0)
+
+
+def test_an_unknown_status_is_refused(client, company):
+    assert client.get("/api/sales-persons/summary", params={"status": "part"}).status_code == 422
+    assert client.get("/api/sales-persons/none/invoices", params={"status": "PAID"}).status_code == 422
+
+
+def test_bills_are_oldest_first_and_the_same_day_by_bill_number(client, db_session, plain_parts):
+    ravi = _person(client, "Ravi")
+    late = _sale(client, plain_parts, 1, "2026-03-12", ravi["id"])
+    tenth = _sale(client, plain_parts, 2, "2026-03-11", ravi["id"])
+    ninth = _sale(client, plain_parts, 3, "2026-03-11", ravi["id"])
+    early = _sale(client, plain_parts, 4, "2026-03-10", ravi["id"])
+    # Made in a different order from their numbers, and INV-10 sorts before INV-9 as text.
+    for bill, number in ((tenth, "INV-10"), (ninth, "INV-9")):
+        db_session.get(Invoice, bill["id"]).invoice_number = number
+    db_session.commit()
+
+    order = [row["invoice_id"] for row in _listed(client, ravi["id"])["items"]]
+    assert order == [early["id"], ninth["id"], tenth["id"], late["id"]]
+
+
+def test_bill_number_key_reads_numbers_as_numbers():
+    from src.services.sales_persons import bill_number_key
+
+    numbers = ["INV-2026-10", "inv-2026-009", "INV-2026-9A", None, "INV-2026-1", "B/2026/2"]
+    assert sorted(numbers, key=bill_number_key) == [None, "B/2026/2", "INV-2026-1", "inv-2026-009", "INV-2026-9A", "INV-2026-10"]

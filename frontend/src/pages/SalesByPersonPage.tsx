@@ -15,6 +15,7 @@ import useMediaQuery, { NARROW_QUERY } from '../hooks/useMediaQuery';
 import formatCurrency, { formatDate, plural } from '../utils/formatting';
 import type { DateRange } from '../utils/dateRanges';
 import {
+  BILL_STATUS_OPTIONS,
   BILLS_PAGE_SIZE,
   NO_SALES_PERSON,
   billsTitle,
@@ -36,6 +37,8 @@ import {
   salesReportPresets,
   salesReportQueryKeys,
   showPaymentReceived,
+  UNPAID_HINT,
+  type BillStatusFilter,
   type PersonBill,
   type PersonFilter,
   type SalesPersonsSetting,
@@ -49,6 +52,25 @@ const SUMMARY_HINT =
   'Active sales bills by bill date. Cancelled bills and purchases are left out. “No sales person” is bills with no name on them, such as bills made before you turned this on.';
 const PAYMENTS_HINT =
   'Payments come from each customer’s ledger. “Payment received” records a normal payment, so the customer’s ledger shows it too.';
+
+/** `All` `Paid` `Unpaid` (#1551): the Invoice Dues "Due window" chips, one always on. */
+export function BillStatusChips({ value, onChange }: { value: BillStatusFilter; onChange: (next: BillStatusFilter) => void }) {
+  return (
+    <div className="scope-presets sales-person-report__status" role="group" aria-label="Show bills">
+      {BILL_STATUS_OPTIONS.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          className={`scope-preset${value === option.value ? ' scope-preset--on' : ''}`}
+          aria-pressed={value === option.value}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function billHref(invoiceId: number) {
   return `/invoices-view?invoice_id=${invoiceId}`;
@@ -301,7 +323,7 @@ export default function SalesByPersonPage() {
   const { companyRole, userRole } = useAuth();
   const narrow = useMediaQuery(NARROW_QUERY);
   const [searchParams, setSearchParams] = useSearchParams();
-  const { person, range } = parseSalesReportFilters(searchParams);
+  const { person, range, status } = parseSalesReportFilters(searchParams);
   const [page, setPage] = useState(1);
   const [paymentBill, setPaymentBill] = useState<PersonBill | null>(null);
   const [success, setSuccess] = useState('');
@@ -326,21 +348,21 @@ export default function SalesByPersonPage() {
     enabled,
   });
   const summaryQuery = useQuery({
-    queryKey: salesReportQueryKeys.summary(range),
-    queryFn: () => fetchSalesSummary(range),
+    queryKey: salesReportQueryKeys.summary(range, status),
+    queryFn: () => fetchSalesSummary(range, status),
     enabled: enabled && !reversed && person === 'all',
   });
   const billsQuery = useQuery({
-    queryKey: salesReportQueryKeys.bills(person === 'all' ? 'none' : person, range, page),
-    queryFn: () => fetchPersonBills(person === 'all' ? 'none' : person, range, page),
+    queryKey: salesReportQueryKeys.bills(person === 'all' ? 'none' : person, range, status, page),
+    queryFn: () => fetchPersonBills(person === 'all' ? 'none' : person, range, status, page),
     enabled: enabled && !reversed && person !== 'all',
     placeholderData: keepPreviousData,
   });
 
-  // A new person or range starts at the first page.
+  // A new person, range or chip starts at the first page.
   useEffect(() => {
     setPage(1);
-  }, [person, range.fromDate, range.toDate]);
+  }, [person, range.fromDate, range.toDate, status]);
 
   const loadError = person === 'all' ? summaryQuery.error ?? personsQuery.error : billsQuery.error ?? personsQuery.error;
   useEffect(() => {
@@ -354,9 +376,10 @@ export default function SalesByPersonPage() {
   const currencyCode = companyQuery.data?.currency_code || 'INR';
   const persons = personsQuery.data ?? [];
 
-  // Pushed, not replaced: Back returns to the previous person or range.
-  function setFilters(nextPerson: PersonFilter, nextRange: DateRange) {
-    setSearchParams(buildSalesReportParams(nextPerson, nextRange));
+  // Pushed, not replaced: Back returns to the previous person, range or chip.
+  // The chip is kept unless a new one is given, so "See bills" keeps it.
+  function setFilters(nextPerson: PersonFilter, nextRange: DateRange, nextStatus: BillStatusFilter = status) {
+    setSearchParams(buildSalesReportParams(nextPerson, nextRange, nextStatus));
   }
 
   function handlePaymentRecorded(message: string) {
@@ -378,7 +401,8 @@ export default function SalesByPersonPage() {
   const failed = Boolean(loadError) && !activeQuery.data;
   const period = rangeLabel(range);
   const eyebrow = person === 'all' ? period : `${personLabel(person, persons)} · ${period}`;
-  const title = person === 'all' ? 'Each person’s sales' : billsTitle(person, persons);
+  const title = person === 'all' ? 'Each person’s sales' : billsTitle(person, persons, status);
+  const showChips = !reversed && !(personsQuery.isSuccess && persons.length === 0);
   const selectValue = person === 'all' ? 'all' : String(person);
 
   let body: React.ReactNode;
@@ -410,13 +434,26 @@ export default function SalesByPersonPage() {
           narrow={narrow}
           onSeeBills={(target) => setFilters(target, range)}
         />
-        <p className="muted-text">{SUMMARY_HINT}</p>
+        <p className="muted-text">{SUMMARY_HINT} {UNPAID_HINT}</p>
         {summaryQuery.data.totals.credit_notes > 0 || summaryQuery.data.totals.tds > 0 ? <p className="muted-text">{CREDIT_TDS_HINT}</p> : null}
       </>
     );
   } else if (person !== 'all' && billsQuery.data) {
     const data = billsQuery.data;
-    body = data.total === 0 ? (
+    body = data.total === 0 && status !== 'all' ? (
+      <EmptyState
+        message={noBillsMessage(person, persons, range, status)}
+        action={(
+          <button
+            type="button"
+            className="button button--ghost sales-person-report__show-all"
+            onClick={() => setFilters(person, range, 'all')}
+          >
+            Show all bills
+          </button>
+        )}
+      />
+    ) : data.total === 0 ? (
       <EmptyState
         message={noBillsMessage(person, persons, range)}
         action={fyPreset && !(range.fromDate === fyPreset.fromDate && range.toDate === fyPreset.toDate) ? (
@@ -449,14 +486,14 @@ export default function SalesByPersonPage() {
             itemLabel="bills"
           />
         ) : null}
-        <p className="muted-text">{PAYMENTS_HINT}</p>
+        <p className="muted-text">{PAYMENTS_HINT} {UNPAID_HINT}</p>
         {data.totals.credit_notes > 0 || data.totals.tds > 0 ? <p className="muted-text">{CREDIT_TDS_HINT}</p> : null}
       </>
     );
   }
 
   return (
-    <div className="page-grid">
+    <div className="page-grid sales-person-report">
       <section className="page-hero">
         <div>
           <p className="eyebrow">Reports</p>
@@ -553,6 +590,7 @@ export default function SalesByPersonPage() {
               </h2>
             </div>
           </div>
+          {showChips ? <BillStatusChips value={status} onChange={(next) => setFilters(person, range, next)} /> : null}
           {body}
         </article>
       </section>

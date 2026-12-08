@@ -9,8 +9,10 @@ only tells the screens to show the feature; turning it off must not make an old
 bill that has a sales person fail to save.
 """
 
+import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Literal
 
 from fastapi import HTTPException
 from sqlalchemy import func
@@ -140,21 +142,61 @@ def totals_for(invoices: list[Invoice], summaries: dict[int, InvoicePaymentSumma
     }
 
 
-def summary_rows(db: Session, company_id: int, date_from: date | None, date_to: date | None) -> tuple[list[dict], dict]:
+# All, Paid or Unpaid (#1551). Unpaid is every bill with money still due, so it
+# includes part-paid ones; Paid + Unpaid is always All.
+BillStatusFilter = Literal["all", "paid", "unpaid"]
+
+
+def matches_status(summary: InvoicePaymentSummary, status: BillStatusFilter) -> bool:
+    """The bill list's and Dues' status (credit notes and TDS count), never a new one."""
+    if status == "paid":
+        return summary.payment_status == "paid"
+    if status == "unpaid":
+        return summary.payment_status != "paid"
+    return True
+
+
+_DIGITS = re.compile(r"(\d+)")
+
+
+def bill_number_key(number: str | None) -> tuple:
+    """Sorts bill numbers as people read them: INV-9 before INV-10.
+
+    Splitting on digit runs always gives text at even places and a number at
+    odd ones, so two keys compare part by part without mixing types.
+    """
+    return tuple(int(part) if index % 2 else part.lower() for index, part in enumerate(_DIGITS.split(number or "")))
+
+
+def bill_order_key(invoice: Invoice) -> tuple:
+    """Oldest bill date first; the same day, the lower bill number first (#1551)."""
+    return (invoice.invoice_date.date(), bill_number_key(invoice.invoice_number), invoice.id)
+
+
+def summary_rows(
+    db: Session,
+    company_id: int,
+    date_from: date | None,
+    date_to: date | None,
+    status: BillStatusFilter = "all",
+) -> tuple[list[dict], dict]:
     """One row per sales person plus one for bills with none, and the grand totals.
 
     Every payment figure comes from ``build_invoice_payment_summaries``, the code
     the invoice list and Dues use; nothing is stored per sales person. People who
     are active are listed even with no bills; a deactivated one is listed only if
     they have bills in the range. The no-sales-person row is always there so the
-    rows add up to the period's sales.
+    rows add up to the period's sales. ``status`` narrows the bills counted, not
+    the rows: a person keeps their row, at zero, when none of their bills match.
     """
-    invoices = (
+    in_range = (
         sales_bills_query(db, company_id, date_from, date_to)
         .options(load_only(*_TOTAL_COLUMNS), lazyload("*"))
         .all()
     )
-    summaries = build_invoice_payment_summaries(db, invoices)
+    summaries = build_invoice_payment_summaries(db, in_range)
+    listed_people = {invoice.sales_person_id for invoice in in_range}
+    invoices = [invoice for invoice in in_range if matches_status(summaries[invoice.id], status)]
 
     by_person: dict[int | None, list[Invoice]] = {}
     for invoice in invoices:
@@ -165,7 +207,7 @@ def summary_rows(db: Session, company_id: int, date_from: date | None, date_to: 
         {"sales_person_id": person.id, "name": person.name, "is_active": person.is_active,
          **totals_for(by_person.get(person.id, []), summaries)}
         for person in people
-        if person.is_active or person.id in by_person
+        if person.is_active or person.id in listed_people
     ]
     rows.sort(key=lambda row: (row["name"].lower(), row["sales_person_id"]))
     rows.append({"sales_person_id": None, "name": None, "is_active": None,
@@ -173,38 +215,35 @@ def summary_rows(db: Session, company_id: int, date_from: date | None, date_to: 
     return rows, totals_for(invoices, summaries)
 
 
-def person_invoices(
+def person_bill_rows(
     db: Session,
     company_id: int,
     person: SalesPerson | None,
     date_from: date | None,
     date_to: date | None,
-    page: int,
-    page_size: int,
-) -> tuple[list[dict], int, dict]:
-    """One page of the person's bills, newest first, and totals over all of them.
+    status: BillStatusFilter = "all",
+) -> tuple[list[dict], dict]:
+    """Every bill of the person that matches ``status``, oldest first, and their totals.
 
     ``person`` None lists the bills with no sales person (#1484): the summary's
     no-sales-person row, so its "See bills" shows exactly the bills it counts.
+    The status filter and the order work on each bill's payment summary, so both
+    happen here in Python, before the totals and any paging.
     """
     query = sales_bills_query(db, company_id, date_from, date_to)
     if person is None:
         query = query.filter(Invoice.sales_person_id.is_(None))
     else:
         query = query.filter(Invoice.sales_person_id == person.id)
-    everything = query.options(load_only(*_TOTAL_COLUMNS), lazyload("*")).all()
-    summaries = build_invoice_payment_summaries(db, everything)
-    totals = totals_for(everything, summaries)
-
-    page_rows = (
-        query.options(load_only(*_TOTAL_COLUMNS, *_PAGE_COLUMNS), lazyload("*"))
-        .order_by(Invoice.invoice_date.desc(), Invoice.id.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-        .all()
+    in_range = query.options(load_only(*_TOTAL_COLUMNS, *_PAGE_COLUMNS), lazyload("*")).all()
+    summaries = build_invoice_payment_summaries(db, in_range)
+    invoices = sorted(
+        (invoice for invoice in in_range if matches_status(summaries[invoice.id], status)),
+        key=bill_order_key,
     )
+
     items = []
-    for invoice in page_rows:
+    for invoice in invoices:
         summary = summaries[invoice.id]
         items.append({
             "invoice_id": invoice.id,
@@ -219,4 +258,20 @@ def person_invoices(
             "balance": summary.remaining_amount,
             "payment_status": summary.payment_status,
         })
-    return items, len(everything), totals
+    return items, totals_for(invoices, summaries)
+
+
+def person_invoices(
+    db: Session,
+    company_id: int,
+    person: SalesPerson | None,
+    date_from: date | None,
+    date_to: date | None,
+    page: int,
+    page_size: int,
+    status: BillStatusFilter = "all",
+) -> tuple[list[dict], int, dict]:
+    """One page of ``person_bill_rows``, how many there are, and totals over all of them."""
+    items, totals = person_bill_rows(db, company_id, person, date_from, date_to, status)
+    start = (page - 1) * page_size
+    return items[start:start + page_size], len(items), totals

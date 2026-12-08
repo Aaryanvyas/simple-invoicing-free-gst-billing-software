@@ -26,6 +26,7 @@ from src.schemas.sales_person import (
     SalesPersonUpdate,
 )
 from src.services.sales_persons import (
+    BillStatusFilter,
     find_by_name,
     find_sales_person,
     person_invoices,
@@ -87,13 +88,17 @@ def _check_range(date_from: date | None, date_to: date | None) -> None:
 def sales_person_summary(
     date_from: date | None = Query(None),
     date_to: date | None = Query(None),
+    status: BillStatusFilter = Query("all"),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
     active_company: CompanyProfile = Depends(get_active_company),
 ):
-    """Each sales person's bills, billed, credit notes, received, TDS and balance (#1457)."""
+    """Each sales person's bills, billed, credit notes, received, TDS and balance (#1457).
+
+    ``status`` (#1551): all, paid, or unpaid (still due, part-paid included).
+    """
     _check_range(date_from, date_to)
-    rows, totals = summary_rows(db, active_company.id, date_from, date_to)
+    rows, totals = summary_rows(db, active_company.id, date_from, date_to, status)
     return SalesPersonSummaryOut(date_from=date_from, date_to=date_to, rows=rows, totals=totals)
 
 
@@ -105,8 +110,9 @@ def _invoices_out(
     date_to: date | None,
     page: int,
     page_size: int,
+    status: BillStatusFilter,
 ) -> SalesPersonInvoicesOut:
-    items, total, totals = person_invoices(db, company_id, person, date_from, date_to, page, page_size)
+    items, total, totals = person_invoices(db, company_id, person, date_from, date_to, page, page_size, status)
     return SalesPersonInvoicesOut(
         sales_person_id=person.id if person else None,
         name=person.name if person else None,
@@ -129,13 +135,14 @@ def no_sales_person_invoices(
     date_to: date | None = Query(None),
     page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(20, ge=1, le=500),
+    status: BillStatusFilter = Query("all"),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
     active_company: CompanyProfile = Depends(get_active_company),
 ):
     """The bills with no sales person: the summary's no-sales-person row (#1484)."""
     _check_range(date_from, date_to)
-    return _invoices_out(db, active_company.id, None, date_from, date_to, page, page_size)
+    return _invoices_out(db, active_company.id, None, date_from, date_to, page, page_size, status)
 
 
 @router.get("/{sales_person_id}/invoices", response_model=SalesPersonInvoicesOut)
@@ -145,16 +152,17 @@ def sales_person_invoices(
     date_to: date | None = Query(None),
     page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(20, ge=1, le=500),
+    status: BillStatusFilter = Query("all"),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
     active_company: CompanyProfile = Depends(get_active_company),
 ):
-    """One sales person's bills, newest first, with totals over the whole filtered set (#1457)."""
+    """One sales person's bills, oldest first (#1551), with totals over the whole filtered set (#1457)."""
     _check_range(date_from, date_to)
     person = find_sales_person(db, active_company.id, sales_person_id)
     if person is None:
         raise HTTPException(status_code=404, detail="Sales person not found")
-    return _invoices_out(db, active_company.id, person, date_from, date_to, page, page_size)
+    return _invoices_out(db, active_company.id, person, date_from, date_to, page, page_size, status)
 
 
 @router.post("", response_model=SalesPersonOut, include_in_schema=False)

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import SalesByPersonPage, { PersonBillsList, SalesSummaryTable } from './SalesByPersonPage';
+import SalesByPersonPage, { BillStatusChips, PersonBillsList, SalesSummaryTable } from './SalesByPersonPage';
 import type { PersonBill, SalesSummaryRow } from '../features/salesPersons/report';
 
 vi.mock('../store/useAuthStore', () => ({
@@ -143,5 +143,31 @@ describe('Phone cards wording', () => {
     const html = personBills(true);
     expect(html).toContain('<span class="sales-person-card__nowrap">₹3,416.10 received</span>');
     expect(html).toContain('Billed ₹29,169.60 · ₹10,413.50 received');
+  });
+});
+
+describe('All / Paid / Unpaid chips (#1551)', () => {
+  it('are the Due window chips, with the chosen one pressed', () => {
+    const html = renderToStaticMarkup(<BillStatusChips value="unpaid" onChange={() => {}} />);
+    expect(html).toContain('<div class="scope-presets sales-person-report__status" role="group" aria-label="Show bills">');
+    expect(texts(html, 'button')).toEqual(['All', 'Paid', 'Unpaid']);
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(html).toContain('class="scope-preset scope-preset--on" aria-pressed="true">Unpaid');
+  });
+
+  it('show on the page in the result panel, with the address’s chip on', () => {
+    const html = page('?from=2026-12-01&to=2026-12-07&status=paid');
+    expect(html).toContain('aria-label="Show bills"');
+    expect(html).toContain('class="scope-preset scope-preset--on" aria-pressed="true">Paid');
+    expect(html.indexOf('sales-person-report__panel')).toBeLessThan(html.indexOf('aria-label="Show bills"'));
+  });
+
+  it('start on All', () => {
+    const html = page('?from=2026-12-01&to=2026-12-07');
+    expect(html).toContain('class="scope-preset scope-preset--on" aria-pressed="true">All');
+  });
+
+  it('are hidden while From is after To', () => {
+    expect(page('?from=2026-12-07&to=2026-12-01&status=paid')).not.toContain('aria-label="Show bills"');
   });
 });

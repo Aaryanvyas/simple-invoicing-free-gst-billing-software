@@ -11547,13 +11547,16 @@ a.ledger-chip:focus-visible {
   display: none;
 }
 
-/* 44px to tap on touch: the person select, the dates and the range chips. */
+/* 44px to tap on touch: the person select, the dates, the range and the
+   All / Paid / Unpaid chips (#1551). */
 @media (pointer: coarse), (max-width: 720px) {
   .sales-person-report__scope .select,
   .sales-person-report__scope .input,
   .sales-person-report__scope .scope-preset,
+  .sales-person-report__status .scope-preset,
   .sales-person-table .button,
-  .sales-person-report__fy {
+  .sales-person-report__fy,
+  .sales-person-report__show-all {
     min-height: 44px;
   }
 }
@@ -11625,6 +11628,22 @@ a.ledger-chip:focus-visible {
 @media (max-width: 720px) {
   .sales-person-report__person {
     grid-column: 1 / -1;
+  }
+
+  /* Room for the chips on the first phone screen (#1551): the dates are in
+     the card right above, so the sentence under the title and the panel's
+     date line go. */
+  .sales-person-report .page-hero .section-copy,
+  .sales-person-report__panel .panel__header .eyebrow {
+    display: none;
+  }
+
+  .sales-person-report__panel {
+    gap: 12px;
+  }
+
+  .sales-person-report__panel > .panel__header {
+    margin-bottom: 0;
   }
 
   .sales-person-report__count {

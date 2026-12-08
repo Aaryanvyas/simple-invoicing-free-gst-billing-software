@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BILL_STATUS_OPTIONS,
   betweenLabel,
   billsTitle,
   buildSalesReportParams,
@@ -15,6 +16,7 @@ import {
   rangeLabel,
   salesPersonFilterOptions,
   salesReportPresets,
+  salesReportQueryKeys,
   showPaymentReceived,
   type SalesSummaryRow,
 } from './report';
@@ -61,6 +63,7 @@ describe('filters in the URL', () => {
     expect(parseSalesReportFilters(new URLSearchParams('person=12&from=2026-11-01&to=2026-11-30'), fallback)).toEqual({
       person: 12,
       range: { fromDate: '2026-11-01', toDate: '2026-11-30' },
+      status: 'all',
     });
     expect(parseSalesReportFilters(new URLSearchParams('person=none'), fallback).person).toBe('none');
   });
@@ -69,7 +72,30 @@ describe('filters in the URL', () => {
     expect(parseSalesReportFilters(new URLSearchParams('person=abc&from=yesterday'), fallback)).toEqual({
       person: 'all',
       range: fallback,
+      status: 'all',
     });
+  });
+
+  it('reads ?status=paid and ?status=unpaid, and anything else as All', () => {
+    expect(parseSalesReportFilters(new URLSearchParams('status=unpaid'), fallback).status).toBe('unpaid');
+    expect(parseSalesReportFilters(new URLSearchParams('person=3&status=paid'), fallback).status).toBe('paid');
+    expect(parseSalesReportFilters(new URLSearchParams('status=partial'), fallback).status).toBe('all');
+    expect(parseSalesReportFilters(new URLSearchParams('status=PAID'), fallback).status).toBe('all');
+  });
+
+  it('writes the chip into the address, leaving it out for All', () => {
+    const range = { fromDate: '2026-11-01', toDate: '2026-11-30' };
+    expect(buildSalesReportParams(12, range, 'unpaid').toString()).toBe('person=12&from=2026-11-01&to=2026-11-30&status=unpaid');
+    expect(buildSalesReportParams('all', range, 'paid').toString()).toBe('from=2026-11-01&to=2026-11-30&status=paid');
+    expect(buildSalesReportParams('none', range, 'all').toString()).toBe('person=none&from=2026-11-01&to=2026-11-30');
+    const back = parseSalesReportFilters(buildSalesReportParams(12, range, 'unpaid'));
+    expect(back).toEqual({ person: 12, range, status: 'unpaid' });
+  });
+
+  it('keeps the chip in the query keys, so each chip is its own request', () => {
+    const range = { fromDate: '2026-11-01', toDate: '2026-11-30' };
+    expect(salesReportQueryKeys.summary(range, 'paid')).not.toEqual(salesReportQueryKeys.summary(range, 'unpaid'));
+    expect(salesReportQueryKeys.bills(3, range, 'unpaid', 2)).toEqual(['sales-persons', 'invoices', 3, '2026-11-01', '2026-11-30', 'unpaid', 2]);
   });
 
   it('writes the same shape back, leaving person out for All', () => {
@@ -97,6 +123,22 @@ describe('words', () => {
     expect(noBillsMessage(1, persons, nov)).toBe('No bills for Ravi between 1 Nov and 30 Nov.');
     expect(billsTitle(1, persons)).toBe('Ravi’s bills');
     expect(noBillsMessage('none', persons, nov)).toBe('Every bill between 1 Nov and 30 Nov has a sales person.');
+  });
+
+  it('names the title and the empty state after the chip', () => {
+    const dec = { fromDate: '2026-12-01', toDate: '2026-12-07' };
+    expect(billsTitle(1, persons, 'unpaid')).toBe('Ravi’s unpaid bills');
+    expect(billsTitle(1, persons, 'paid')).toBe('Ravi’s paid bills');
+    expect(billsTitle(1, persons, 'all')).toBe('Ravi’s bills');
+    expect(billsTitle('none', persons, 'unpaid')).toBe('Unpaid bills with no sales person');
+    expect(noBillsMessage(1, persons, dec, 'unpaid')).toBe('No unpaid bills for Ravi between 1 Dec and 7 Dec.');
+    expect(noBillsMessage(1, persons, dec, 'paid')).toBe('No paid bills for Ravi between 1 Dec and 7 Dec.');
+    expect(noBillsMessage('none', persons, dec, 'paid')).toBe('No paid bills with no sales person between 1 Dec and 7 Dec.');
+    expect(noBillsMessage(1, persons, dec, 'all')).toBe('No bills for Ravi between 1 Dec and 7 Dec.');
+  });
+
+  it('offers All, Paid and Unpaid, in that order', () => {
+    expect(BILL_STATUS_OPTIONS.map((option) => option.label)).toEqual(['All', 'Paid', 'Unpaid']);
   });
 
   it('marks a removed person in the label but not in the title', () => {

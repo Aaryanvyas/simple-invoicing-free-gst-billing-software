@@ -64,12 +64,25 @@ export type PersonBills = {
 /** `all`, `none` (bills with no sales person) or a sales person's id. */
 export type PersonFilter = 'all' | 'none' | number;
 
+/**
+ * The `All` `Paid` `Unpaid` chips (#1551). The server decides with the bill list's
+ * own payment status: Unpaid is every bill with money still due, part paid included.
+ */
+export type BillStatusFilter = 'all' | 'paid' | 'unpaid';
+
+export const BILL_STATUS_OPTIONS: { value: BillStatusFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'paid', label: 'Paid' },
+  { value: 'unpaid', label: 'Unpaid' },
+];
+
 export const salesReportQueryKeys = {
   /** The same key as the Settings page's full list (#1483), so a change there shows here. */
   persons: ['sales-persons', 'all'] as const,
-  summary: (range: DateRange) => ['sales-persons', 'summary', range.fromDate, range.toDate] as const,
-  bills: (person: 'none' | number, range: DateRange, page: number) =>
-    ['sales-persons', 'invoices', person, range.fromDate, range.toDate, page] as const,
+  summary: (range: DateRange, status: BillStatusFilter) =>
+    ['sales-persons', 'summary', range.fromDate, range.toDate, status] as const,
+  bills: (person: 'none' | number, range: DateRange, status: BillStatusFilter, page: number) =>
+    ['sales-persons', 'invoices', person, range.fromDate, range.toDate, status, page] as const,
 };
 
 export const BILLS_PAGE_SIZE = 50;
@@ -79,16 +92,21 @@ export async function fetchReportSalesPersons(): Promise<ReportSalesPerson[]> {
   return res.data;
 }
 
-export async function fetchSalesSummary(range: DateRange): Promise<SalesSummary> {
+export async function fetchSalesSummary(range: DateRange, status: BillStatusFilter): Promise<SalesSummary> {
   const res = await api.get<SalesSummary>('/sales-persons/summary', {
-    params: { date_from: range.fromDate, date_to: range.toDate },
+    params: { date_from: range.fromDate, date_to: range.toDate, status },
   });
   return res.data;
 }
 
-export async function fetchPersonBills(person: 'none' | number, range: DateRange, page: number): Promise<PersonBills> {
+export async function fetchPersonBills(
+  person: 'none' | number,
+  range: DateRange,
+  status: BillStatusFilter,
+  page: number,
+): Promise<PersonBills> {
   const res = await api.get<PersonBills>(`/sales-persons/${person}/invoices`, {
-    params: { date_from: range.fromDate, date_to: range.toDate, page, page_size: BILLS_PAGE_SIZE },
+    params: { date_from: range.fromDate, date_to: range.toDate, status, page, page_size: BILLS_PAGE_SIZE },
   });
   return res.data;
 }
@@ -139,10 +157,14 @@ export function betweenLabel(range: DateRange): string {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** `?person=12&from=…&to=…`. Anything missing or malformed falls back to All and this month. */
+/**
+ * `?person=12&from=…&to=…&status=unpaid`. Anything missing or malformed falls back
+ * to All sales persons, this month and All bills.
+ */
 export function parseSalesReportFilters(params: URLSearchParams, fallback: DateRange = defaultSalesRange()): {
   person: PersonFilter;
   range: DateRange;
+  status: BillStatusFilter;
 } {
   const raw = params.get('person');
   let person: PersonFilter = 'all';
@@ -151,20 +173,24 @@ export function parseSalesReportFilters(params: URLSearchParams, fallback: DateR
 
   const from = params.get('from');
   const to = params.get('to');
+  const rawStatus = params.get('status');
   return {
     person,
     range: {
       fromDate: from && ISO_DATE.test(from) ? from : fallback.fromDate,
       toDate: to && ISO_DATE.test(to) ? to : fallback.toDate,
     },
+    status: rawStatus === 'paid' || rawStatus === 'unpaid' ? rawStatus : 'all',
   };
 }
 
-export function buildSalesReportParams(person: PersonFilter, range: DateRange): URLSearchParams {
+/** The same shape back; person and status are left out when they are All. */
+export function buildSalesReportParams(person: PersonFilter, range: DateRange, status: BillStatusFilter = 'all'): URLSearchParams {
   const params = new URLSearchParams();
   if (person !== 'all') params.set('person', String(person));
   params.set('from', range.fromDate);
   params.set('to', range.toDate);
+  if (status !== 'all') params.set('status', status);
   return params;
 }
 
@@ -230,15 +256,27 @@ export function isReversedRange(range: DateRange): boolean {
 
 export const REVERSED_RANGE_MESSAGE = 'Pick a To date on or after the From date.';
 export const CREDIT_TDS_HINT = 'Credit notes and TDS also reduce what is still due.';
+/** Added to the hint under the list, not shown by the chips: it costs height on a phone. */
+export const UNPAID_HINT = 'Unpaid includes part-paid bills.';
 
-/** `Ravi's bills`, or `Bills with no sales person`. */
-export function billsTitle(person: PersonFilter, persons: ReportSalesPerson[]): string {
-  if (person === 'none') return 'Bills with no sales person';
-  return `${personName(person, persons)}’s bills`;
+/** `Ravi's bills`, `Ravi's unpaid bills`, or `Bills with no sales person` (`Paid bills with …`). */
+export function billsTitle(person: PersonFilter, persons: ReportSalesPerson[], status: BillStatusFilter = 'all'): string {
+  const kind = status === 'all' ? 'bills' : `${status} bills`;
+  if (person === 'none') return `${kind.charAt(0).toUpperCase()}${kind.slice(1)} with no sales person`;
+  return `${personName(person, persons)}’s ${kind}`;
 }
 
-/** `No bills for Ravi between 1 Nov and 30 Nov.` */
-export function noBillsMessage(person: PersonFilter, persons: ReportSalesPerson[], range: DateRange): string {
+/** `No bills for Ravi between 1 Nov and 30 Nov.`, or `No unpaid bills for Ravi …` under a filter. */
+export function noBillsMessage(
+  person: PersonFilter,
+  persons: ReportSalesPerson[],
+  range: DateRange,
+  status: BillStatusFilter = 'all',
+): string {
+  if (status !== 'all') {
+    const who = person === 'none' ? 'with no sales person' : `for ${personLabel(person, persons)}`;
+    return `No ${status} bills ${who} between ${betweenLabel(range)}.`;
+  }
   if (person === 'none') return `Every bill between ${betweenLabel(range)} has a sales person.`;
   return `No bills for ${personLabel(person, persons)} between ${betweenLabel(range)}.`;
 }
