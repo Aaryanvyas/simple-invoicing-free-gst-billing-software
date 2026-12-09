@@ -103,7 +103,7 @@ describe('credit-note create guidance (issue 1582)', () => {
   });
 
   it('routes customers without invoices back to the customer field', () => {
-    expect(source).toContain('hasAvailableInvoices: filteredInvoices.length > 0');
+    expect(source).toContain('hasAvailableInvoices: filteredInvoices.length > fullyReturnedIds.size');
     expect(blockerSource).toContain('targetId: \'credit-note-ledger\'');
     expect(blockerSource).toContain('This ${noun} has no bills to credit. Pick another ${noun}.');
   });
@@ -209,5 +209,41 @@ describe('the line rows validate inline (issue 1089)', () => {
   it('lays the rows out with the credit-line classes, not inline grid styles', () => {
     expect(source).toContain('className="credit-line"');
     expect(source).not.toContain('gridTemplateColumns');
+  });
+});
+
+describe('a goods return knows what already came back (issue 1600)', () => {
+  const source = readFileSync(new URL('./CreditNotesPage.tsx', import.meta.url), 'utf8');
+
+  it('greys a fully returned bill, disables its tick and swaps the badge, for a goods return only', () => {
+    expect(source).toContain("creditNoteType === 'return' ? filteredInvoices.filter(isFullyReturned)");
+    expect(source).toContain('disabled={fullyReturned}');
+    expect(source).toContain("cursor: fullyReturned ? 'not-allowed' : 'pointer'");
+    expect(source).toContain("...(fullyReturned ? { opacity: 0.6, background: 'var(--bg-soft)' } : {})");
+    expect(source).toContain('const creditStatus = fullyReturned ? fullyReturnedMeta : invoiceCreditStatusMeta[invoice.credit_status];');
+    expect(source).toContain('Nothing left to return.');
+  });
+
+  it('unticks a fully returned bill when the note turns into a goods return', () => {
+    expect(source).toContain('const next = current.filter((invoiceId) => !fullyReturnedIds.has(invoiceId));');
+  });
+
+  it('starts the quantity at what is left and caps it there', () => {
+    expect(source).toContain("creditNoteType === 'return' ? withLeftDefaults(quantities, selectedLineItems) : quantities");
+    expect(source).toContain("max={creditNoteType === 'discount' ? billedLineTotal : left}");
+    expect(source).toContain("creditLineError('quantity', returnLineQuantity(line, returnQuantities, serialTicks), leftToReturn(line.item)");
+    expect(source).toContain('returnQuantities,\n      serialTicks,\n    );');
+  });
+
+  it('shows Sold · Returned · Left on a return, and Qty only on a discount', () => {
+    expect(source).toContain('{soldReturnedText(line.item)}<strong>Left {left}</strong>');
+    expect(source).toContain("{creditNoteType === 'discount' ? `Qty ${line.item.quantity} • ` : null}");
+  });
+
+  it('a line with nothing left is greyed and says All returned instead of a field', () => {
+    expect(source).toContain("const allReturned = creditNoteType === 'return' && left === 0;");
+    expect(source).toContain("style={allReturned ? { opacity: 0.6, background: 'var(--bg-soft)' } : undefined}");
+    expect(source).toContain('<strong>All returned</strong>');
+    expect(source).toContain('{line.serialLine && !allReturned ? (');
   });
 });
