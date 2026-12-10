@@ -47,14 +47,21 @@ export default function ProductPerformancePage() {
   const { productId: productParam } = useParams();
   const productId = Number(productParam);
   const validId = Number.isInteger(productId) && productId > 0;
-  const { filters, searchParams, isFiltered, onResetFilters, onFiltersChange } = useAnalyticsFilters();
+  const {
+    filters,
+    searchParams,
+    isFiltered,
+    dateRangeError,
+    onResetFilters,
+    onFiltersChange,
+  } = useAnalyticsFilters();
   const backHref = performanceTabHref(searchParams);
 
   const query = useQuery({
     queryKey: analyticsQueryKeys.productPerformanceDetail(productId, filters),
     queryFn: () => fetchProductPerformanceDetail(productId, filters),
     placeholderData: keepPreviousData,
-    enabled: validId,
+    enabled: validId && !dateRangeError,
     // A missing product won't appear on a retry.
     retry: (failureCount, error) => !isNotFound(error) && failureCount < 1,
   });
@@ -86,6 +93,7 @@ export default function ProductPerformancePage() {
           canReset={isFiltered}
           showVoucherType={false}
           ledgerLabel="Party"
+          dateRangeError={dateRangeError}
         />
       )}
 
@@ -93,7 +101,7 @@ export default function ProductPerformancePage() {
         <div className="empty-state">
           This product doesn't exist in the current company. <Link to={backHref}>Back to all products</Link>
         </div>
-      ) : query.isLoading ? (
+      ) : dateRangeError ? null : query.isLoading ? (
         <div className="empty-state">Loading product performance…</div>
       ) : query.error || !data ? (
         <div className="empty-state">

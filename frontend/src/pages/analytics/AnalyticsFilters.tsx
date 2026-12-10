@@ -18,6 +18,8 @@ type Props = {
   showVoucherType?: boolean;
   /** "Party" where the ledger can be a supplier as well as a customer. */
   ledgerLabel?: string;
+  /** Shown directly under the filter row when From > To, with both date inputs flagged invalid. */
+  dateRangeError?: string | null;
 };
 
 export default function AnalyticsFilters({
@@ -28,6 +30,7 @@ export default function AnalyticsFilters({
   showProductFilter = false,
   showVoucherType = true,
   ledgerLabel = 'Customer',
+  dateRangeError = null,
 }: Props) {
   const { fyList } = useFY();
 
@@ -57,8 +60,11 @@ export default function AnalyticsFilters({
     onChange({ ...filters, [key]: value || undefined, financialYearId: undefined });
   };
 
+  const invalidRange = Boolean(dateRangeError);
+
   return (
-    <div className="analytics-filters">
+    <>
+      <div className="analytics-filters">
       <label className="analytics-filters__field">
         <span>Financial Year</span>
         <select
@@ -78,6 +84,7 @@ export default function AnalyticsFilters({
         <input
           className="input"
           type="date"
+          aria-invalid={invalidRange || undefined}
           value={filters.fromDate ?? ''}
           onChange={(event) => setDate('fromDate', event.target.value)}
         />
@@ -88,6 +95,7 @@ export default function AnalyticsFilters({
         <input
           className="input"
           type="date"
+          aria-invalid={invalidRange || undefined}
           value={filters.toDate ?? ''}
           onChange={(event) => setDate('toDate', event.target.value)}
         />
@@ -147,6 +155,13 @@ export default function AnalyticsFilters({
           Reset
         </button>
       </div>
-    </div>
+      </div>
+
+      {dateRangeError ? (
+        <p className="field-error field-error--block" role="alert">
+          {dateRangeError}
+        </p>
+      ) : null}
+    </>
   );
 }

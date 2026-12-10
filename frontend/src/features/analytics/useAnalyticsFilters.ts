@@ -1,7 +1,13 @@
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useFY } from '../../context/FYContext';
+import { formatDate } from '../../utils/formatting';
 import type { AnalyticsFilters, VoucherType } from './types';
+
+export function analyticsDateRangeError(fromDate?: string, toDate?: string): string | null {
+  if (!fromDate || !toDate || fromDate <= toDate) return null;
+  return `"From" date is after the "To" date. Pick a From date on or before ${formatDate(toDate)}.`;
+}
 
 /** Every filter the URL carries. `tab` is deliberately not one — resetting the
  *  filters shouldn't throw you back to a different report. */
@@ -79,5 +85,15 @@ export default function useAnalyticsFilters() {
     });
   };
 
-  return { filters, searchParams, patchParams, isFiltered, onResetFilters, onFiltersChange };
+  const dateRangeError = analyticsDateRangeError(filters.fromDate, filters.toDate);
+
+  return {
+    filters,
+    searchParams,
+    patchParams,
+    isFiltered,
+    dateRangeError,
+    onResetFilters,
+    onFiltersChange,
+  };
 }
