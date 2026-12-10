@@ -350,8 +350,8 @@ def list_invoices(
 
       summary_row = base.with_entities(
         func.coalesce(func.sum(Invoice.total_amount), 0),
-        func.coalesce(func.sum(case((Invoice.voucher_type == "purchase", Invoice.total_amount), else_=0)), 0),
-        func.coalesce(func.sum(case((Invoice.voucher_type == "sales", Invoice.total_amount), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(Invoice.voucher_type == "purchase", Invoice.status != "cancelled"), Invoice.total_amount), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(Invoice.voucher_type == "sales", Invoice.status != "cancelled"), Invoice.total_amount), else_=0)), 0),
         func.coalesce(func.sum(case((Invoice.status == "cancelled", Invoice.total_amount), else_=0)), 0),
         func.coalesce(func.sum(case((Invoice.status == "active", Invoice.total_amount), else_=0)), 0),
       ).one()
