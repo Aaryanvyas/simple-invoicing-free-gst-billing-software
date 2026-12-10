@@ -90,6 +90,7 @@ describe('Gstr1MissingHsnPanel', () => {
     expect(html).toContain(`title="${longName}"`);
     expect(html).toContain(`aria-label="Edit ${longName} (opens in a new tab)"`);
     expect(html).toContain('class="gstr1-missing-hsn-row__name"');
+    expect(html).toContain(`<span class="gstr1-missing-hsn-item-text">${longName}</span>`);
   });
 
   test('keeps the check action disabled and labelled while a check is running', () => {

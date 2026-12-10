@@ -64,7 +64,7 @@ export default function Gstr1MissingHsnPanel({
                   aria-label={`Edit ${item.itemName} (opens in a new tab)`}
                   className="gstr1-missing-hsn-item-link"
                 >
-                  {item.itemName}
+                  <span className="gstr1-missing-hsn-item-text">{item.itemName}</span>
                 </Link>
               ) : (
                 <span className="gstr1-missing-hsn-item-name" title={item.itemName}>
