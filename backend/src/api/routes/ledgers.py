@@ -2109,16 +2109,23 @@ def _derive_place_of_supply(company_gst: str | None) -> str:
 HSN_DESC_LIMIT = 30
 
 
+def _gstr1_period_type(from_date: date, to_date: date) -> str:
+    """Return 'month', 'quarter', or 'custom' for GSTR-1 analytics events."""
+    month_ends = to_date == to_date.replace(day=calendar.monthrange(to_date.year, to_date.month)[1])
+    if from_date.day == 1 and month_ends and from_date.year == to_date.year:
+        if from_date.month == to_date.month:
+            return "month"
+        if from_date.month in (1, 4, 7, 10) and to_date.month == from_date.month + 2:
+            return "quarter"
+    return "custom"
+
+
 def _gstr1_period_error(from_date: date, to_date: date) -> str | None:
     """Why a date range cannot be one GSTR-1 file, or None if it can."""
     # A return covers one month, or one quarter under QRMP. Anything else would
     # file the whole range under a single return period.
-    month_ends = to_date == to_date.replace(day=calendar.monthrange(to_date.year, to_date.month)[1])
-    if from_date.day == 1 and month_ends and from_date.year == to_date.year:
-        if from_date.month == to_date.month:
-            return None
-        if from_date.month in (1, 4, 7, 10) and to_date.month == from_date.month + 2:
-            return None
+    if _gstr1_period_type(from_date, to_date) != "custom":
+        return None
     return (
         f"{from_date} to {to_date} is not a return period. "
         "A GSTR-1 file covers one whole month, or one whole quarter if you file quarterly."
@@ -3257,7 +3264,7 @@ def gstr1_export_json(
     from_date: date = Query(...),
     to_date: date = Query(...),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     active_company: CompanyProfile = Depends(get_active_company),
 ):
     """Export GSTR-1 data in GSTN-compatible JSON format."""
@@ -3498,6 +3505,12 @@ def gstr1_export_json(
     json_bytes = _json.dumps(result, indent=2, default=str).encode("utf-8")
     filename = f"gstr1_{from_date}_{to_date}.json"
 
+    track(
+        "gstr1_exported",
+        distinct_id_for(current_user),
+        {"format": "json", "period_type": _gstr1_period_type(from_date, to_date)},
+    )
+
     from fastapi.responses import Response
     return Response(
         content=json_bytes,
@@ -3511,7 +3524,7 @@ def gstr1_export_csv(
     from_date: date = Query(...),
     to_date: date = Query(...),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     active_company: CompanyProfile = Depends(get_active_company),
 ):
     """Export GSTR-1 data as CSV for review and reconciliation."""
@@ -3593,6 +3606,12 @@ def gstr1_export_csv(
     csv_bytes = csv_buffer.getvalue().encode("utf-8-sig")
     filename = f"gstr1_{from_date}_{to_date}.csv"
 
+    track(
+        "gstr1_exported",
+        distinct_id_for(current_user),
+        {"format": "csv", "period_type": _gstr1_period_type(from_date, to_date)},
+    )
+
     return StreamingResponse(
         BytesIO(csv_bytes),
         media_type="text/csv; charset=utf-8",
@@ -3606,7 +3625,7 @@ def gstr1_export_pdf(
     to_date: date = Query(...),
     paper: ReportPaper | None = Query(None),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     active_company: CompanyProfile = Depends(get_active_company),
 ):
     """Export GSTR-1 summary as PDF."""
@@ -3706,6 +3725,12 @@ def gstr1_export_pdf(
     pdf_bytes = render_pdf(html, resolved_paper)
     buf = BytesIO(pdf_bytes)
     filename = f"gstr1_{from_date}_{to_date}.pdf"
+
+    track(
+        "gstr1_exported",
+        distinct_id_for(current_user),
+        {"format": "pdf", "period_type": _gstr1_period_type(from_date, to_date)},
+    )
 
     return StreamingResponse(
         buf,
