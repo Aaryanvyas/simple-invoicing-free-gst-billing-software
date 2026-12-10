@@ -2328,7 +2328,20 @@ def _buyer_gstin_filing_error(gstin: str | None) -> str | None:
     )
 
 
-def _note_filing_errors(cn: CreditNote, invoices_by_id: dict[int, Invoice], company_pos: str) -> list[tuple[str, str]]:
+def _note_item_name(item: CreditNoteItem, product_names: dict[int, str] | None = None) -> str:
+    """Display name for a credit note line, matching how invoice rows name items."""
+    pid = item.product_id or (item.invoice_item.product_id if item.invoice_item else None)
+    desc = (item.invoice_item.description if item.invoice_item else None) or ""
+    product_name = (product_names or {}).get(pid, "").strip() if pid is not None else ""
+    return product_name or desc.strip() or "an unnamed item"
+
+
+def _note_filing_errors(
+    cn: CreditNote,
+    invoices_by_id: dict[int, Invoice],
+    company_pos: str,
+    product_names: dict[int, str] | None = None,
+) -> list[tuple[str, str]]:
     """What stops an outward credit note being filed, as (field, message)."""
     errors: list[tuple[str, str]] = []
     cn_num = cn.credit_note_number or f"CN-{cn.id}"
@@ -2340,15 +2353,16 @@ def _note_filing_errors(cn: CreditNote, invoices_by_id: dict[int, Invoice], comp
         return errors
 
     for item in cn.items:
+        item_name = _note_item_name(item, product_names)
         hsn_error = _validate_hsn(_note_item_hsn(item))
         if hsn_error:
             errors.append((
-                f"HSN (item #{item.id})",
+                f"HSN ({item_name})",
                 f"{hsn_error}, which Table 12 needs. {_note_line_fix(cn_num, item, invoices_by_id, 'correct the HSN')}",
             ))
         if not is_gst_rate_slab(item.gst_rate):
             errors.append((
-                f"GST Rate (item #{item.id})",
+                f"GST Rate ({item_name})",
                 f"{float(item.gst_rate or 0):g}% is not a GST rate. "
                 f"{_note_line_fix(cn_num, item, invoices_by_id, 'correct the rate')}",
             ))
@@ -2758,8 +2772,12 @@ def _raise_for_company_gstin(company_gstin: str | None) -> None:
         raise HTTPException(status_code=400, detail={"code": "company_gstin", "message": company_error})
 
 
-def _gstr1_product_names(db: Session, invoices: list[Invoice]) -> dict[int, str]:
-    """Look up product names once for invoice-item messages in a GSTR-1 period."""
+def _gstr1_product_names(
+    db: Session,
+    invoices: list[Invoice],
+    credit_notes: list[CreditNote] = (),
+) -> dict[int, str]:
+    """Look up product names once for invoice and credit-note lines in a GSTR-1 period."""
     product_ids = {
         item.product_id
         for inv in invoices
@@ -2767,6 +2785,13 @@ def _gstr1_product_names(db: Session, invoices: list[Invoice]) -> dict[int, str]
         for item in inv.items
         if item.product_id is not None
     }
+    product_ids.update(
+        pid
+        for cn in credit_notes
+        for item in cn.items
+        for pid in (item.product_id or (item.invoice_item.product_id if item.invoice_item else None),)
+        if pid is not None
+    )
     if not product_ids:
         return {}
     return {
@@ -3052,6 +3077,7 @@ def gstr1_validate(
 
     credit_notes = _gstr1_credit_notes(db, from_date, to_date, company_id, include_expired=True)
     invoices_by_id = _note_invoices(db, credit_notes, company_id)
+    note_product_names = _gstr1_product_names(db, [], credit_notes)
     for cn in credit_notes:
         cn_num = cn.credit_note_number or f"CN-{cn.id}"
         deadline_warnings = _note_deadline_warnings(cn, invoices_by_id)
@@ -3059,7 +3085,7 @@ def gstr1_validate(
             errors.append(Gstr1ValidationError(
                 invoice_number=cn_num, field="Section 34 deadline", message=message, severity="warning",
             ))
-        for field, message in _note_filing_errors(cn, invoices_by_id, company_pos):
+        for field, message in _note_filing_errors(cn, invoices_by_id, company_pos, note_product_names):
             errors.append(Gstr1ValidationError(invoice_number=cn_num, field=field, message=message, severity="error"))
         if not _is_zero_value_note(cn) and not deadline_warnings:
             for item in cn.items:
@@ -3067,7 +3093,7 @@ def gstr1_validate(
                 if off_list:
                     errors.append(Gstr1ValidationError(
                         invoice_number=cn_num,
-                        field=f"HSN (item #{item.id})",
+                        field=f"HSN ({_note_item_name(item, note_product_names)})",
                         message=f"{off_list}. {_note_line_fix(cn_num, item, invoices_by_id, 'correct the HSN')}",
                         severity="error",
                     ))

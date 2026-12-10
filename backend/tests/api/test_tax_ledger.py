@@ -1078,6 +1078,94 @@ def test_gstr1_json_export_blocked_on_malformed_hsn(db_session):
     assert "item #" not in exc_info.value.detail
 
 
+def test_gstr1_validate_names_credit_note_items_instead_of_database_ids(db_session):
+    """Validate rows for credit notes name the item like bill rows, never item #<id>."""
+    from src.api.routes.ledgers import gstr1_validate
+
+    user, ledger = _seed_basics(db_session)
+    company = _make_company(gst="29TESTT1234X1ZE")
+
+    zip_product = _add_product(db_session, "Zip Folder", "ZIP-01")
+    off_list_product = _add_product(db_session, "Mystery Folder", "OFF-01")
+    blank_name_product = _add_product(db_session, "   ", "BLANK-01")
+
+    inv_zip = _add_invoice_with_item(
+        db_session, ledger, user, voucher_type="sales", invoice_number="INV-2026-008",
+        when=datetime(2026, 11, 5), gst_rate=17.99, taxable_amount=1000,
+        cgst_amount=0, sgst_amount=0, igst_amount=0, product_id=zip_product.id,
+    )
+    inv_zip.items[0].hsn_sac = None
+
+    inv_off = _add_invoice_with_item(
+        db_session, ledger, user, voucher_type="sales", invoice_number="INV-2026-009",
+        when=datetime(2026, 11, 6), gst_rate=18, taxable_amount=1000,
+        cgst_amount=90, sgst_amount=90, igst_amount=0, product_id=off_list_product.id,
+    )
+    inv_off.items[0].hsn_sac = "99999999"
+
+    inv_desc = _add_invoice_with_item(
+        db_session, ledger, user, voucher_type="sales", invoice_number="INV-2026-010",
+        when=datetime(2026, 11, 7), gst_rate=18, taxable_amount=1000,
+        cgst_amount=90, sgst_amount=90, igst_amount=0, product_id=blank_name_product.id,
+    )
+    inv_desc.items[0].hsn_sac = None
+    inv_desc.items[0].description = "Custom Spiral Notebook"
+
+    inv_unnamed = _add_invoice_with_item(
+        db_session, ledger, user, voucher_type="sales", invoice_number="INV-2026-011",
+        when=datetime(2026, 11, 8), gst_rate=18, taxable_amount=1000,
+        cgst_amount=90, sgst_amount=90, igst_amount=0, product_id=blank_name_product.id,
+    )
+    inv_unnamed.items[0].hsn_sac = None
+    inv_unnamed.items[0].description = None
+    db_session.flush()
+
+    cn_zip = _add_credit_note_item(
+        db_session, user, ledger, inv_zip, number="CN-2026-003",
+        when=datetime(2026, 11, 10), gst_rate=17.99, taxable_amount=500,
+        cgst_amount=0, sgst_amount=0, igst_amount=0,
+    )
+    # Leave note item product_id unset on cn_zip to verify fallback to original bill line's product_id.
+    cn_zip.items[0].product_id = None
+
+    _add_credit_note_item(
+        db_session, user, ledger, inv_off, number="CN-2026-004",
+        when=datetime(2026, 11, 11), gst_rate=18, taxable_amount=500,
+        cgst_amount=45, sgst_amount=45, igst_amount=0,
+    )
+    _add_credit_note_item(
+        db_session, user, ledger, inv_desc, number="CN-2026-005",
+        when=datetime(2026, 11, 12), gst_rate=18, taxable_amount=500,
+        cgst_amount=45, sgst_amount=45, igst_amount=0,
+    )
+    _add_credit_note_item(
+        db_session, user, ledger, inv_unnamed, number="CN-2026-006",
+        when=datetime(2026, 11, 13), gst_rate=18, taxable_amount=500,
+        cgst_amount=45, sgst_amount=45, igst_amount=0,
+    )
+    db_session.commit()
+
+    result = gstr1_validate(
+        from_date=date(2026, 11, 1),
+        to_date=date(2026, 11, 30),
+        db=db_session,
+        _=user,
+        active_company=company,
+    )
+
+    cn_errors = [e for e in result.errors if e.invoice_number.startswith("CN-2026-")]
+    assert cn_errors
+    assert all("item #" not in e.field for e in cn_errors)
+
+    fields_by_cn = {cn: [e.field for e in cn_errors if e.invoice_number == cn] for cn in ("CN-2026-003", "CN-2026-004", "CN-2026-005", "CN-2026-006")}
+    assert "HSN (Zip Folder)" in fields_by_cn["CN-2026-003"]
+    assert "GST Rate (Zip Folder)" in fields_by_cn["CN-2026-003"]
+    assert any("INV-2026-008" in e.message for e in cn_errors if e.invoice_number == "CN-2026-003")
+    assert "HSN (Mystery Folder)" in fields_by_cn["CN-2026-004"]
+    assert "HSN (Custom Spiral Notebook)" in fields_by_cn["CN-2026-005"]
+    assert "HSN (an unnamed item)" in fields_by_cn["CN-2026-006"]
+
+
 def test_gstr1_summary_classifies_b2b(db_session):
     user, ledger = _seed_basics(db_session)
 
